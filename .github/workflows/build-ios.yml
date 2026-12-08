@@ -1,11 +1,6 @@
-name: Build iOS IPA (ScanPDF A4)
+name: Build iOS IPA (Manual Only)
 
 on:
-  push:
-    branches: [ main, master ]
-    paths:
-      - "ios/**"
-      - ".github/workflows/build-ios.yml"
   workflow_dispatch:
 
 jobs:
