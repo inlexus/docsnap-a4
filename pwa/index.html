@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>DocSnap A4 — Quét & Đóng Gói PDF</title>
+  <meta name="description" content="Chụp ảnh tài liệu sắc nét, tự động cắt viền và đóng gói thành 1 file PDF chuẩn A4 chạy Offline 100%." />
+  <meta name="theme-color" content="#0F766E" />
+
+  <!-- iOS Safari Home Screen Standalone Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="DocSnap A4" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+
+  <!-- PWA Manifest & Favicon -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Hidden native file inputs -->
+  <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />
+  <input id="galleryInput" type="file" accept="image/*" multiple hidden />
+
+  <!-- Main App Shell -->
+  <div id="appShell" class="app-shell">
+    <!-- Top App Bar -->
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <circle cx="11.5" cy="14.5" r="2.8"/>
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <h1>DocSnap A4</h1>
+          <p id="headerSubtitle">PWA Đa Nền Tảng • Offline 100%</p>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="installAppBtn" class="pill-btn pill-accent" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>
+          <span>Cài App</span>
+        </button>
+        <button id="resetWorkspaceBtn" class="pill-btn pill-tonal" type="button" hidden>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>Làm mới</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="main-content">
+      <!-- TAB 1: SCANNER -->
+      <section id="tabScanner" class="tab-view active">
+        <!-- Empty State -->
+        <div id="emptyScannerState" class="empty-scanner">
+          <div class="hero-banner">
+            <div class="hero-tag">
+              <span class="dot"></span>
+              <span>CHUẨN IN A4 • 300 DPI • OFFLINE 100%</span>
+            </div>
+            <h2>Quét & Đóng gói PDF cỡ A4</h2>
+            <p>Chụp nhiều trang tài liệu bằng camera gốc sắc nét, tự động bắt viền giấy, lọc trắng sáng và xuất thành 1 file PDF chuẩn A4 (210 × 297 mm).</p>
+          </div>
+
+          <div class="section-label">Chọn phương thức thêm trang</div>
+
+          <button id="btnHeroCamera" class="method-card primary" type="button">
+            <div class="method-icon">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </div>
+            <div class="method-text">
+              <strong>Chụp nét cao (Khuyên dùng)</strong>
+              <span>Mở Camera gốc độ phân giải tối đa + tự động cắt viền giấy</span>
+            </div>
+          </button>
+
+          <button id="btnHeroLiveScan" class="method-card" type="button">
+            <div class="method-icon">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M4 17v3h3M17 20h3v-3"/><rect x="7" y="6" width="10" height="12" rx="1.5"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </div>
+            <div class="method-text">
+              <strong>Quét nhanh liên tiếp</strong>
+              <span>Khung ngắm A4 trực tiếp để chụp nhiều trang liên tục</span>
+            </div>
+          </button>
+
+          <button id="btnHeroGallery" class="method-card" type="button">
+            <div class="method-icon">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </div>
+            <div class="method-text">
+              <strong>Chọn ảnh từ Thư viện</strong>
+              <span>Ghép nhiều ảnh tài liệu có sẵn trong máy thành 1 file PDF A4</span>
+            </div>
+          </button>
+        </div>
+
+        <!-- Workspace State (when pages > 0) -->
+        <div id="workspaceState" class="workspace-state" hidden>
+          <div class="quick-add-bar">
+            <button id="btnAddCamera" class="btn btn-primary flex-1" type="button">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Chụp thêm</span>
+            </button>
+            <button id="btnAddLive" class="btn btn-tonal" type="button">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 7V4h3M17 4h3v3M4 17v3h3M17 20h3v-3"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Quét nhanh</span>
+            </button>
+            <button id="btnAddGallery" class="btn btn-outline icon-only" type="button" aria-label="Chọn từ thư viện">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </button>
+          </div>
+
+          <div id="pagesGrid" class="pages-grid"></div>
+
+          <div class="export-dock">
+            <button id="btnOpenExportSheet" class="btn btn-primary btn-lg w-full" type="button">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span id="exportCtaLabel">Xuất PDF A4 (0 trang)</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SAVED PDF LIBRARY -->
+      <section id="tabHistory" class="tab-view" hidden>
+        <div id="emptyHistoryState" class="empty-history">
+          <div class="empty-folder-icon">
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <h3>Chưa có tài liệu PDF nào</h3>
+          <p>Các file PDF A4 bạn tạo sẽ lưu Offline ngay trên thiết bị kèm ảnh thu nhỏ trang đầu để xem lại, đổi tên hoặc gửi Zalo bất cứ lúc nào.</p>
+          <button id="btnHistoryGoScan" class="btn btn-primary" type="button">Tạo file PDF đầu tiên</button>
+        </div>
+
+        <div id="historyListContainer" class="history-container" hidden>
+          <div id="historySummaryBar" class="history-summary"></div>
+          <div id="historyList" class="history-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav" aria-label="Điều hướng chính">
+      <button id="navScanner" class="nav-item active" type="button">
+        <div class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M4 17v3h3M17 20h3v-3"/><rect x="7" y="6" width="10" height="12" rx="1.5"/></svg>
+          <span id="badgeScanner" class="nav-badge" hidden>0</span>
+        </div>
+        <span>Tạo PDF</span>
+      </button>
+      <button id="navHistory" class="nav-item" type="button">
+        <div class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span id="badgeHistory" class="nav-badge" hidden>0</span>
+        </div>
+        <span>Tài liệu</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- EXPORT BOTTOM SHEET -->
+  <div id="exportSheetBackdrop" class="sheet-backdrop" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="exportSheetTitle">
+      <div class="sheet-handle"></div>
+      <h3 id="exportSheetTitle">Đóng gói file PDF cỡ A4</h3>
+
+      <label class="field-label" for="pdfFileNameInput">Tên file PDF</label>
+      <div class="input-suffix-wrap">
+        <input id="pdfFileNameInput" type="text" placeholder="TaiLieu_..." autocomplete="off" />
+        <span class="input-suffix">.pdf</span>
+      </div>
+
+      <div class="field-label">Căn lề trang A4 (210 × 297 mm)</div>
+      <div class="segmented-row">
+        <button id="marginBtn20" class="seg-btn active" type="button" data-margin="20">Có lề chuẩn (20pt)</button>
+        <button id="marginBtn0" class="seg-btn" type="button" data-margin="0">Tràn lề A4 (0pt)</button>
+      </div>
+
+      <label class="toggle-row" for="autoLandscapeToggle">
+        <div>
+          <strong>Tự động xoay ngang A4</strong>
+          <small>Dùng khổ A4 ngang nếu ảnh chụp nằm ngang</small>
+        </div>
+        <input id="autoLandscapeToggle" type="checkbox" />
+      </label>
+
+      <div class="sheet-actions">
+        <button id="btnCancelExport" class="btn btn-outline" type="button">Đóng</button>
+        <button id="btnConfirmGenerate" class="btn btn-primary flex-1" type="button">
+          <span id="btnConfirmGenerateText">Tạo PDF A4</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN CROP & FILTER EDITOR -->
+  <div id="editorOverlay" class="fullscreen-overlay dark-overlay" hidden>
+    <header class="overlay-topbar">
+      <button id="btnEditorClose" class="icon-btn" type="button" aria-label="Hủy">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <strong>Cắt &amp; Lọc</strong>
+      <div class="overlay-actions">
+        <button id="btnEditorRotate" class="icon-btn" type="button" aria-label="Xoay 90 độ">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+        <button id="btnEditorSave" class="pill-btn pill-primary" type="button">✓ Xong</button>
+      </div>
+    </header>
+
+    <div id="editorStage" class="editor-stage">
+      <div id="editorCanvasWrap" class="editor-canvas-wrap">
+        <canvas id="editorImageCanvas"></canvas>
+        <canvas id="editorCropCanvas"></canvas>
+      </div>
+    </div>
+
+    <footer class="editor-bottombar">
+      <div class="editor-tools-row">
+        <button id="btnEditorAutoCrop" class="btn btn-tonal flex-1" type="button">✨ Tự động cắt</button>
+        <button id="btnEditorReset" class="btn btn-outline" type="button">↺ Đặt lại</button>
+      </div>
+      <div class="filter-chips-row">
+        <button class="filter-chip active" type="button" data-filter="original">Ảnh gốc</button>
+        <button class="filter-chip" type="button" data-filter="enhanced">Tăng nét</button>
+        <button class="filter-chip" type="button" data-filter="bw">Đen trắng</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- FULL-SCREEN LIVE CAMERA VIEWFINDER -->
+  <div id="liveCameraOverlay" class="fullscreen-overlay dark-overlay" hidden>
+    <header class="overlay-topbar">
+      <button id="btnLiveClose" class="icon-btn" type="button" aria-label="Đóng camera">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <strong id="liveCountTitle">Quét nhanh (0 trang)</strong>
+      <button id="btnLiveDone" class="pill-btn pill-primary" type="button">Hoàn tất</button>
+    </header>
+    <div class="live-video-stage">
+      <video id="liveVideo" autoplay playsinline muted></video>
+      <div class="a4-guide-frame" aria-hidden="true">
+        <span>Khung chuẩn A4</span>
+      </div>
+    </div>
+    <footer class="live-bottombar">
+      <button id="btnLiveShutter" class="shutter-btn" type="button" aria-label="Chụp trang"></button>
+    </footer>
+  </div>
+
+  <!-- FULL-SCREEN PDF PREVIEW OVERLAY -->
+  <div id="pdfPreviewOverlay" class="fullscreen-overlay" hidden>
+    <header class="overlay-topbar light-topbar">
+      <button id="btnPreviewClose" class="icon-btn" type="button" aria-label="Đóng">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="preview-title-col">
+        <strong id="previewFileName">TaiLieu.pdf</strong>
+        <small id="previewMetaText">1 trang A4</small>
+      </div>
+      <button id="btnPreviewNewDoc" class="pill-btn pill-tonal" type="button">+ Bản mới</button>
+    </header>
+
+    <div id="previewPagesScroll" class="preview-pages-scroll"></div>
+
+    <footer class="preview-bottombar">
+      <button id="btnPreviewDownload" class="btn btn-outline flex-1" type="button">⬇ Lưu máy</button>
+      <button id="btnPreviewShare" class="btn btn-primary flex-1" type="button">📤 Chia sẻ / Zalo</button>
+    </footer>
+  </div>
+
+  <!-- GENERIC MODAL DIALOG (Confirm / Rename / iOS Install Guide) -->
+  <div id="modalBackdrop" class="sheet-backdrop center-modal" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true">
+      <h3 id="modalTitle">Thông báo</h3>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalActions" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- TOAST / LOADING OVERLAY -->
+  <div id="toastBar" class="toast-bar" hidden></div>
+
+  <script src="./pdf-a4-writer.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

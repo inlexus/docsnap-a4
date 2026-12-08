@@ -1,0 +1,73 @@
+name: Build iOS IPA (ScanPDF A4)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA on macOS
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project from ios/project.yml
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build Release App for iPhone (arm64, unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project ScanPDFA4.xcodeproj \
+            -scheme ScanPDFA4 \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            clean build
+
+      - name: Package .app into ScanPDF-A4-iOS-v1.4.0.ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ScanPDFA4.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: Built ScanPDFA4.app not found at $APP_PATH"
+            exit 1
+          fi
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry ScanPDF-A4-iOS-v1.4.0.ipa Payload
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanPDF-A4-iOS-IPA
+          path: ios/ScanPDF-A4-iOS-v1.4.0.ipa
+          retention-days: 30
+
+      - name: Upload Generated Xcode Project (for Mac users)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanPDF-A4-XcodeProject
+          path: |
+            ios/ScanPDFA4.xcodeproj
+            ios/ScanPDFA4
+          retention-days: 30

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="pdf_cache" path="pdfs/" />
+    <cache-path name="scan_cache" path="." />
+    <files-path name="pdf_files" path="pdfs/" />
+</paths>

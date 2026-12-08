@@ -1,0 +1,18 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+releases/*.apk
+
+# Captures & OS
+.DS_Store
+Thumbs.db
+
+# iOS build artifacts
+ios/build/
+ios/Payload/
+ios/*.ipa
+ios/DerivedData/
