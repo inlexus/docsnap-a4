@@ -12,8 +12,8 @@ android {
         applicationId = "com.scanpdf.a4"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -53,9 +53,10 @@ dependencies {
     // ML Kit Document Scanner (auto edge detection, perspective correction, filters)
     implementation(libs.mlkit.document.scanner)
 
-    // Image loading & EXIF orientation handling
+    // Image loading, EXIF orientation & SAF DocumentFile support
     implementation(libs.coil.compose)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.androidx.documentfile)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

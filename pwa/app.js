@@ -60,14 +60,29 @@
     });
   }
 
+  async function dbDeletePdfs(ids) {
+    if (!ids || !ids.length) return;
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_PDFS, 'readwrite');
+      const store = tx.objectStore(STORE_PDFS);
+      ids.forEach((id) => store.delete(id));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+
   // ---------------- App State ----------------
   const state = {
     currentTab: 'scanner',
     pages: [], // { id, blob, rotationDegrees, cropRect, filter, thumbUrl }
     marginPt: 20,
+    quality: 'standard',
     autoLandscape: false,
     isGenerating: false,
     savedPdfs: [],
+    isSelectionMode: false,
+    selectedPdfIds: new Set(),
     activePreviewRecord: null,
     activePreviewUrls: [],
     savedThumbUrls: new Map(),
@@ -209,7 +224,7 @@
     if (isScanner) {
       $('headerSubtitle').textContent = state.pages.length
         ? `Đang soạn ${state.pages.length} trang A4`
-        : 'PWA Đa Nền Tảng • Offline 100%';
+        : 'v1.1 • Offline 100%';
     } else {
       $('headerSubtitle').textContent = `Kho lưu trữ (${state.savedPdfs.length} tài liệu)`;
     }
@@ -330,6 +345,28 @@
 
   function renderHistoryTab() {
     const empty = state.savedPdfs.length === 0;
+    if (empty) {
+      state.isSelectionMode = false;
+      state.selectedPdfIds.clear();
+    } else {
+      const validIds = new Set(state.savedPdfs.map((r) => r.id));
+      for (const id of Array.from(state.selectedPdfIds)) {
+        if (!validIds.has(id)) state.selectedPdfIds.delete(id);
+      }
+    }
+
+    // History toolbar visibility
+    $('btnToggleSelectMode').hidden = empty;
+    $('btnDeleteAllPdfs').hidden = empty;
+    $('historyNormalActions').hidden = state.isSelectionMode;
+    $('historySelectActions').hidden = !state.isSelectionMode;
+    if (state.isSelectionMode) {
+      const allSelected = state.savedPdfs.length > 0 && state.selectedPdfIds.size === state.savedPdfs.length;
+      $('btnSelectAllPdfs').textContent = allSelected ? 'Bỏ chọn' : 'Tất cả';
+      $('btnDeleteSelectedPdfs').textContent = `Xóa (${state.selectedPdfIds.size})`;
+      $('btnDeleteSelectedPdfs').disabled = state.selectedPdfIds.size === 0;
+    }
+
     $('emptyHistoryState').hidden = !empty;
     $('historyListContainer').hidden = empty;
     if (empty) return;
@@ -337,14 +374,15 @@
     const totalBytes = state.savedPdfs.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
     $('historySummaryBar').innerHTML =
       `<span>${state.savedPdfs.length} tài liệu PDF A4</span>` +
-      `<span>Tổng ${formatBytes(totalBytes)} • Offline</span>`;
+      `<span>Tổng ${formatBytes(totalBytes)} • 1 bản duy nhất</span>`;
 
     const list = $('historyList');
     list.innerHTML = '';
 
     state.savedPdfs.forEach((rec) => {
+      const isSelected = state.selectedPdfIds.has(rec.id);
       const card = document.createElement('div');
-      card.className = 'pdf-card';
+      card.className = `pdf-card${isSelected ? ' selected' : ''}`;
 
       let thumbUrl = state.savedThumbUrls.get(rec.id);
       if (!thumbUrl && rec.thumbBuffer) {
@@ -352,9 +390,27 @@
         state.savedThumbUrls.set(rec.id, thumbUrl);
       }
 
+      const toggleSelect = () => {
+        if (state.selectedPdfIds.has(rec.id)) state.selectedPdfIds.delete(rec.id);
+        else state.selectedPdfIds.add(rec.id);
+        renderHistoryTab();
+      };
+
       const top = document.createElement('div');
       top.className = 'pdf-card-top';
-      top.onclick = () => openPdfPreview(rec);
+      top.onclick = () => (state.isSelectionMode ? toggleSelect() : openPdfPreview(rec));
+
+      if (state.isSelectionMode) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'pdf-checkbox';
+        cb.checked = isSelected;
+        cb.onclick = (e) => {
+          e.stopPropagation();
+          toggleSelect();
+        };
+        top.appendChild(cb);
+      }
 
       const thumbDiv = document.createElement('div');
       thumbDiv.className = 'pdf-thumb';
@@ -386,34 +442,144 @@
 
       info.append(titleEl, badges, dateEl);
       top.append(thumbDiv, info);
+      card.appendChild(top);
 
-      const actRow = document.createElement('div');
-      actRow.className = 'pdf-card-actions';
+      if (!state.isSelectionMode) {
+        const actRow = document.createElement('div');
+        actRow.className = 'pdf-card-actions';
 
-      const bView = document.createElement('button');
-      bView.className = 'text-action-btn';
-      bView.textContent = '👁 Xem';
-      bView.onclick = () => openPdfPreview(rec);
+        const bView = document.createElement('button');
+        bView.className = 'text-action-btn';
+        bView.textContent = '👁 Xem';
+        bView.onclick = () => openPdfPreview(rec);
 
-      const bShare = document.createElement('button');
-      bShare.className = 'text-action-btn';
-      bShare.textContent = '📤 Chia sẻ';
-      bShare.onclick = () => sharePdfRecord(rec);
+        const bShare = document.createElement('button');
+        bShare.className = 'text-action-btn';
+        bShare.textContent = '📤 Chia sẻ';
+        bShare.onclick = () => sharePdfRecord(rec);
 
-      const bDown = document.createElement('button');
-      bDown.className = 'text-action-btn';
-      bDown.textContent = '⬇ Lưu';
-      bDown.onclick = () => downloadPdfRecord(rec);
+        const bDown = document.createElement('button');
+        bDown.className = 'text-action-btn';
+        bDown.textContent = '⬇ Lưu';
+        bDown.onclick = () => downloadPdfRecord(rec);
 
-      const rightBtns = document.createElement('div');
-      const bRen = createCardBtn('✎', 'Đổi tên', '', () => promptRenamePdf(rec));
-      const bDel = createCardBtn('🗑', 'Xóa file', 'danger', () => promptDeletePdf(rec));
-      rightBtns.append(bRen, bDel);
+        const rightBtns = document.createElement('div');
+        const bRen = createCardBtn('✎', 'Đổi tên', '', () => promptRenamePdf(rec));
+        const bDel = createCardBtn('🗑', 'Xóa file', 'danger', () => promptDeletePdf(rec));
+        rightBtns.append(bRen, bDel);
 
-      actRow.append(bView, bShare, bDown, rightBtns);
-      card.append(top, actRow);
+        actRow.append(bView, bShare, bDown, rightBtns);
+        card.appendChild(actRow);
+      }
+
       list.appendChild(card);
     });
+  }
+
+  function promptDeleteSelectedPdfs() {
+    const ids = Array.from(state.selectedPdfIds);
+    if (!ids.length) return;
+    showModal({
+      title: `Xóa ${ids.length} file đã chọn?`,
+      bodyHtml: `Bạn có chắc muốn xóa <strong>${ids.length}</strong> file PDF đã chọn khỏi kho lưu trữ trên máy?`,
+      actions: [
+        { label: 'Hủy', className: 'btn-outline' },
+        {
+          label: 'Xóa',
+          className: 'btn-danger',
+          onClick: async () => {
+            ids.forEach((id) => {
+              const u = state.savedThumbUrls.get(id);
+              if (u) { URL.revokeObjectURL(u); state.savedThumbUrls.delete(id); }
+            });
+            await dbDeletePdfs(ids);
+            state.selectedPdfIds.clear();
+            state.isSelectionMode = false;
+            await loadSavedPdfs();
+            showToast(`Đã xóa ${ids.length} file PDF`);
+          }
+        }
+      ]
+    });
+  }
+
+  function promptDeleteAllPdfs() {
+    const total = state.savedPdfs.length;
+    if (!total) return;
+    const ids = state.savedPdfs.map((r) => r.id);
+    showModal({
+      title: `Xóa tất cả ${total} file PDF?`,
+      bodyHtml: `Toàn bộ <strong>${total}</strong> file PDF trong mục Tài liệu sẽ bị xóa khỏi thiết bị. Hành động này không thể hoàn tác.`,
+      actions: [
+        { label: 'Hủy', className: 'btn-outline' },
+        {
+          label: 'Xóa tất cả',
+          className: 'btn-danger',
+          onClick: async () => {
+            ids.forEach((id) => {
+              const u = state.savedThumbUrls.get(id);
+              if (u) { URL.revokeObjectURL(u); state.savedThumbUrls.delete(id); }
+            });
+            await dbDeletePdfs(ids);
+            state.selectedPdfIds.clear();
+            state.isSelectionMode = false;
+            await loadSavedPdfs();
+            showToast(`Đã xóa ${total} file PDF`);
+          }
+        }
+      ]
+    });
+  }
+
+  async function importPdfFiles(files) {
+    if (!files || !files.length) return;
+    showToast(`Đang nhập ${files.length} file PDF...`, 0);
+    let importedCount = 0;
+
+    for (const file of files) {
+      try {
+        const pdfBuffer = await file.arrayBuffer();
+        const pageCount = DocSnapEngine.estimatePdfPageCount(pdfBuffer);
+        const jpegs = DocSnapEngine.extractJpegBlobsFromPdfBuffer(pdfBuffer);
+        let thumbBuffer = null;
+        if (jpegs.length > 0) {
+          try {
+            const firstImg = await DocSnapEngine.loadImageFromBlobOrUrl(jpegs[0]);
+            const thumbCanvas = DocSnapEngine.renderProcessedCanvas(firstImg, {
+              rotationDegrees: 0,
+              cropRect: { left: 0, top: 0, right: 1, bottom: 1 },
+              filter: 'original',
+              maxSide: 280
+            });
+            const thumbBlob = await new Promise((res) => thumbCanvas.toBlob(res, 'image/jpeg', 0.78));
+            thumbCanvas.width = 1;
+            thumbCanvas.height = 1;
+            if (thumbBlob) thumbBuffer = await thumbBlob.arrayBuffer();
+          } catch (_e) {
+            // Leave thumbBuffer null if preview image cannot be decoded
+          }
+        }
+
+        const safeName = sanitizeFileName(file.name.replace(/\.pdf$/i, '')) + '.pdf';
+        const record = {
+          id: `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: safeName,
+          createdAt: file.lastModified || Date.now(),
+          sizeBytes: pdfBuffer.byteLength,
+          pageCount,
+          pdfBuffer,
+          thumbBuffer
+        };
+        await dbSavePdf(record);
+        importedCount++;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    state.currentTab = 'history';
+    await loadSavedPdfs();
+    showToast(importedCount ? `Đã nhập ${importedCount} file PDF vào mục Tài liệu` : 'Không thể nhập file PDF đã chọn');
   }
 
   function promptRenamePdf(rec) {
@@ -770,21 +936,22 @@
       const rawName = sanitizeFileName($('pdfFileNameInput').value);
       const finalName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
 
-      const { pdfBlob, pagePreviewBlobs, thumbnailBlob } = await DocSnapEngine.generateA4PdfPackage(
+      const { pdfBlob, thumbnailBlob } = await DocSnapEngine.generateA4PdfPackage(
         state.pages,
-        { marginPt: state.marginPt, autoLandscape: state.autoLandscape },
+        {
+          marginPt: state.marginPt,
+          quality: state.quality,
+          autoLandscape: state.autoLandscape
+        },
         (cur, total) => {
-          txt.textContent = `Đang xử lý trang ${cur}/${total}...`;
+          txt.textContent = `Đang nén trang ${cur}/${total}...`;
         }
       );
 
       const pdfBuffer = await pdfBlob.arrayBuffer();
       const thumbBuffer = thumbnailBlob ? await thumbnailBlob.arrayBuffer() : null;
-      const previewBuffers = [];
-      for (const pb of pagePreviewBlobs) {
-        if (pb) previewBuffers.push(await pb.arrayBuffer());
-      }
 
+      // Save ONLY 1 copy of pdfBuffer + lightweight cover thumbnail (saves ~45% IndexedDB quota!)
       const record = {
         id: `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: finalName,
@@ -792,8 +959,7 @@
         sizeBytes: pdfBuffer.byteLength,
         pageCount: state.pages.length,
         pdfBuffer,
-        thumbBuffer,
-        previewBuffers
+        thumbBuffer
       };
 
       await dbSavePdf(record);
@@ -801,7 +967,7 @@
 
       $('exportSheetBackdrop').hidden = true;
       openPdfPreview(record);
-      showToast('Đã tạo file PDF chuẩn A4 thành công!');
+      showToast(`Đã tạo PDF (${formatBytes(record.sizeBytes)})!`);
     } catch (err) {
       showToast(err.message || 'Lỗi khi tạo file PDF A4.');
     } finally {
@@ -822,21 +988,48 @@
     const scroll = $('previewPagesScroll');
     scroll.innerHTML = '';
 
-    const buffers = record.previewBuffers || [];
-    buffers.forEach((buf, idx) => {
-      const url = URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
-      state.activePreviewUrls.push(url);
+    // Backward-compatible with v1.0 records that had previewBuffers; otherwise extract JPEGs directly from pdfBuffer!
+    let previewBlobs = [];
+    if (record.previewBuffers && record.previewBuffers.length) {
+      previewBlobs = record.previewBuffers.map((buf) => new Blob([buf], { type: 'image/jpeg' }));
+    } else if (record.pdfBuffer) {
+      previewBlobs = DocSnapEngine.extractJpegBlobsFromPdfBuffer(record.pdfBuffer);
+    }
 
-      const item = document.createElement('div');
-      item.className = 'preview-sheet-item';
-      const label = document.createElement('span');
-      label.textContent = `Trang ${idx + 1} / ${record.pageCount} (Khổ A4)`;
-      const img = document.createElement('img');
-      img.src = url;
-      img.alt = `Trang ${idx + 1}`;
-      item.append(label, img);
-      scroll.appendChild(item);
-    });
+    if (previewBlobs.length > 0) {
+      previewBlobs.forEach((blob, idx) => {
+        const url = URL.createObjectURL(blob);
+        state.activePreviewUrls.push(url);
+
+        const item = document.createElement('div');
+        item.className = 'preview-sheet-item';
+        const label = document.createElement('span');
+        label.textContent = `Trang ${idx + 1} / ${record.pageCount || previewBlobs.length} (Khổ A4)`;
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = `Trang ${idx + 1}`;
+        item.append(label, img);
+        scroll.appendChild(item);
+      });
+    } else if (record.pdfBuffer) {
+      // Fallback for imported text-based PDFs without embedded JPEG streams
+      const pdfUrl = URL.createObjectURL(new Blob([record.pdfBuffer], { type: 'application/pdf' }));
+      state.activePreviewUrls.push(pdfUrl);
+
+      const card = document.createElement('div');
+      card.className = 'preview-fallback-card';
+      const title = document.createElement('strong');
+      title.textContent = 'File PDF dạng văn bản / không chứa ảnh JPEG';
+      const desc = document.createElement('p');
+      desc.textContent = 'Bấm nút bên dưới để mở xem trực tiếp bằng trình đọc PDF của điện thoại hoặc lưu/chia sẻ file.';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-primary';
+      openBtn.textContent = 'Mở PDF trong trình duyệt';
+      openBtn.onclick = () => window.open(pdfUrl, '_blank', 'noopener');
+      card.append(title, desc, openBtn);
+      scroll.appendChild(card);
+    }
 
     $('pdfPreviewOverlay').hidden = false;
   }
@@ -932,6 +1125,12 @@
 
   function registerOfflineServiceWorker() {
     if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) {
+          showToast('Đã cập nhật DocSnap A4 v1.1.0 (dữ liệu cũ vẫn giữ nguyên)');
+        }
+      });
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch(() => {});
       });
@@ -940,9 +1139,45 @@
 
   // ---------------- Wire Event Listeners ----------------
   function initEvents() {
-    $('navScanner').onclick = () => { state.currentTab = 'scanner'; renderApp(); };
+    $('navScanner').onclick = () => {
+      state.currentTab = 'scanner';
+      state.isSelectionMode = false;
+      state.selectedPdfIds.clear();
+      renderApp();
+    };
     $('navHistory').onclick = () => { state.currentTab = 'history'; loadSavedPdfs(); };
     $('btnHistoryGoScan').onclick = () => { state.currentTab = 'scanner'; renderApp(); };
+
+    // History toolbar: Import PDF, Multi-select & Bulk Delete
+    const triggerImportPdf = () => $('importPdfInput').click();
+    $('btnImportPdf').onclick = triggerImportPdf;
+    $('btnEmptyImportPdf').onclick = triggerImportPdf;
+    $('importPdfInput').onchange = async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      await importPdfFiles(files);
+    };
+    $('btnToggleSelectMode').onclick = () => {
+      state.isSelectionMode = true;
+      state.selectedPdfIds.clear();
+      renderHistoryTab();
+    };
+    $('btnCancelSelectMode').onclick = () => {
+      state.isSelectionMode = false;
+      state.selectedPdfIds.clear();
+      renderHistoryTab();
+    };
+    $('btnSelectAllPdfs').onclick = () => {
+      const allSelected = state.savedPdfs.length > 0 && state.selectedPdfIds.size === state.savedPdfs.length;
+      if (allSelected) {
+        state.selectedPdfIds.clear();
+      } else {
+        state.savedPdfs.forEach((r) => state.selectedPdfIds.add(r.id));
+      }
+      renderHistoryTab();
+    };
+    $('btnDeleteSelectedPdfs').onclick = promptDeleteSelectedPdfs;
+    $('btnDeleteAllPdfs').onclick = promptDeleteAllPdfs;
 
     // Capture methods
     const triggerCamera = () => $('cameraInput').click();
@@ -1006,6 +1241,15 @@
         $('exportSheetBackdrop').hidden = true;
       }
     };
+
+    document.querySelectorAll('.quality-btn').forEach((btn) => {
+      btn.onclick = () => {
+        state.quality = btn.dataset.quality;
+        document.querySelectorAll('.quality-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.quality === state.quality);
+        });
+      };
+    });
 
     $('marginBtn20').onclick = () => {
       state.marginPt = 20;

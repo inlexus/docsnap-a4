@@ -12,13 +12,13 @@ import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
 import com.scanpdf.a4.pdf.DocumentAutoCropper
 import com.scanpdf.a4.pdf.GeneratedPdf
+import com.scanpdf.a4.pdf.PdfQualityPreset
 import com.scanpdf.a4.pdf.SavedPdfItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +33,7 @@ data class ScanPdfUiState(
     val pages: List<ScannedPage> = emptyList(),
     val fileName: String = defaultPdfName(),
     val marginMode: A4MarginMode = A4MarginMode.WITH_MARGIN,
+    val qualityPreset: PdfQualityPreset = PdfQualityPreset.STANDARD,
     val autoLandscape: Boolean = false,
     val showExportSheet: Boolean = false,
     val isGenerating: Boolean = false,
@@ -40,8 +41,12 @@ data class ScanPdfUiState(
     val previewBitmaps: List<Bitmap> = emptyList(),
     val isLoadingPreview: Boolean = false,
     val savedPdfs: List<SavedPdfItem> = emptyList(),
+    val isSafFolderLinked: Boolean = false,
+    val isSelectionMode: Boolean = false,
+    val selectedPdfUris: Set<Uri> = emptySet(),
     val editingPageId: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val infoMessage: String? = null
 ) {
     companion object {
         fun defaultPdfName(): String {
@@ -56,16 +61,43 @@ class ScanPdfViewModel : ViewModel() {
     val uiState: StateFlow<ScanPdfUiState> = _uiState.asStateFlow()
 
     fun selectTab(tab: MainTab, context: Context) {
-        _uiState.update { it.copy(currentTab = tab) }
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                isSelectionMode = if (tab == MainTab.HISTORY) it.isSelectionMode else false,
+                selectedPdfUris = if (tab == MainTab.HISTORY) it.selectedPdfUris else emptySet()
+            )
+        }
         if (tab == MainTab.HISTORY) {
             refreshSavedPdfs(context)
         }
     }
 
     fun refreshSavedPdfs(context: Context) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
-            val list = A4PdfGenerator.listSavedPdfs(context.applicationContext)
-            _uiState.update { it.copy(savedPdfs = list) }
+            val linked = A4PdfGenerator.getLinkedFolderUri(appContext) != null
+            val list = A4PdfGenerator.listSavedPdfs(appContext)
+            _uiState.update { state ->
+                val validSelection = state.selectedPdfUris.intersect(list.map { it.uri }.toSet())
+                state.copy(
+                    savedPdfs = list,
+                    isSafFolderLinked = linked,
+                    selectedPdfUris = validSelection,
+                    isSelectionMode = if (list.isEmpty()) false else state.isSelectionMode
+                )
+            }
+        }
+    }
+
+    fun onSafFolderLinked(context: Context, treeUri: Uri) {
+        val appContext = context.applicationContext
+        val ok = A4PdfGenerator.saveLinkedFolderUri(appContext, treeUri)
+        if (ok) {
+            refreshSavedPdfs(appContext)
+            _uiState.update { it.copy(infoMessage = "Đã liên kết thư mục Documents/ScanPDF") }
+        } else {
+            showError("Không thể lưu quyền truy cập thư mục đã chọn.")
         }
     }
 
@@ -98,9 +130,16 @@ class ScanPdfViewModel : ViewModel() {
         }
     }
 
-    fun removePage(id: String) {
+    fun removePage(context: Context, id: String) {
+        var remainingUris: Set<Uri> = emptySet()
         _uiState.update { state ->
-            state.copy(pages = state.pages.filterNot { it.id == id })
+            val updated = state.pages.filterNot { it.id == id }
+            remainingUris = updated.map { it.uri }.toSet()
+            state.copy(pages = updated)
+        }
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            A4PdfGenerator.cleanupTempScans(appContext, remainingUris)
         }
     }
 
@@ -166,7 +205,7 @@ class ScanPdfViewModel : ViewModel() {
         }
     }
 
-    fun clearAllPages() {
+    fun clearAllPages(context: Context) {
         _uiState.update {
             it.copy(
                 pages = emptyList(),
@@ -174,6 +213,10 @@ class ScanPdfViewModel : ViewModel() {
                 showExportSheet = false,
                 errorMessage = null
             )
+        }
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            A4PdfGenerator.cleanupTempScans(appContext, emptySet())
         }
     }
 
@@ -200,12 +243,20 @@ class ScanPdfViewModel : ViewModel() {
         _uiState.update { it.copy(marginMode = mode) }
     }
 
+    fun updateQualityPreset(preset: PdfQualityPreset) {
+        _uiState.update { it.copy(qualityPreset = preset) }
+    }
+
     fun updateAutoLandscape(enabled: Boolean) {
         _uiState.update { it.copy(autoLandscape = enabled) }
     }
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun dismissInfo() {
+        _uiState.update { it.copy(infoMessage = null) }
     }
 
     fun showError(message: String) {
@@ -218,38 +269,120 @@ class ScanPdfViewModel : ViewModel() {
         }
     }
 
-    fun previewSavedPdf(item: SavedPdfItem) {
+    // ---------------- Multi-select & Bulk Delete ----------------
+
+    fun toggleSelectionMode() {
+        _uiState.update { state ->
+            val next = !state.isSelectionMode
+            state.copy(
+                isSelectionMode = next,
+                selectedPdfUris = if (next) state.selectedPdfUris else emptySet()
+            )
+        }
+    }
+
+    fun togglePdfSelection(uri: Uri) {
+        _uiState.update { state ->
+            val updated = if (uri in state.selectedPdfUris) {
+                state.selectedPdfUris - uri
+            } else {
+                state.selectedPdfUris + uri
+            }
+            state.copy(
+                isSelectionMode = true,
+                selectedPdfUris = updated
+            )
+        }
+    }
+
+    fun selectAllPdfs() {
+        _uiState.update { state ->
+            val allUris = state.savedPdfs.map { it.uri }.toSet()
+            val allSelected = allUris.isNotEmpty() && state.selectedPdfUris.size == allUris.size
+            state.copy(
+                isSelectionMode = true,
+                selectedPdfUris = if (allSelected) emptySet() else allUris
+            )
+        }
+    }
+
+    fun deleteSavedPdf(context: Context, item: SavedPdfItem) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val count = A4PdfGenerator.deleteSavedPdfs(appContext, listOf(item))
+            refreshSavedPdfs(appContext)
+            if (count > 0) {
+                _uiState.update { it.copy(infoMessage = "Đã xóa ${item.displayName}") }
+            } else {
+                showError("Không thể xóa file (có thể cần liên kết thư mục Documents/ScanPDF).")
+            }
+        }
+    }
+
+    fun deleteSelectedPdfs(context: Context) {
+        val state = _uiState.value
+        val targets = state.savedPdfs.filter { it.uri in state.selectedPdfUris }
+        if (targets.isEmpty()) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val count = A4PdfGenerator.deleteSavedPdfs(appContext, targets)
+            _uiState.update {
+                it.copy(
+                    isSelectionMode = false,
+                    selectedPdfUris = emptySet(),
+                    infoMessage = "Đã xóa $count/${targets.size} file PDF"
+                )
+            }
+            refreshSavedPdfs(appContext)
+        }
+    }
+
+    fun deleteAllPdfs(context: Context) {
+        val targets = _uiState.value.savedPdfs
+        if (targets.isEmpty()) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val count = A4PdfGenerator.deleteSavedPdfs(appContext, targets)
+            _uiState.update {
+                it.copy(
+                    isSelectionMode = false,
+                    selectedPdfUris = emptySet(),
+                    infoMessage = "Đã xóa $count/${targets.size} file PDF"
+                )
+            }
+            refreshSavedPdfs(appContext)
+        }
+    }
+
+    fun previewSavedPdf(context: Context, item: SavedPdfItem) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.update { state ->
                 state.copy(
                     isLoadingPreview = true,
                     generatedPdf = GeneratedPdf(
-                        file = item.file,
+                        uri = item.uri,
                         displayName = item.displayName,
                         savedLocationLabel = "Documents/ScanPDF/${item.displayName}",
-                        publicUri = null,
                         pageCount = item.pageCount,
                         fileSizeBytes = item.fileSizeBytes
                     ),
                     previewBitmaps = emptyList()
                 )
             }
-            val previews = A4PdfGenerator.renderPdfPreviewPages(item.file)
+            val previews = A4PdfGenerator.renderPdfPreviewPages(appContext, item.uri)
             _uiState.update { it.copy(isLoadingPreview = false, previewBitmaps = previews) }
         }
     }
 
-    fun deleteSavedPdf(context: Context, file: File) {
+    fun renameSavedPdf(context: Context, item: SavedPdfItem, newName: String) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
-            A4PdfGenerator.deleteSavedPdf(file)
-            refreshSavedPdfs(context)
-        }
-    }
-
-    fun renameSavedPdf(context: Context, file: File, newName: String) {
-        viewModelScope.launch {
-            A4PdfGenerator.renameSavedPdf(file, newName)
-                .onSuccess { refreshSavedPdfs(context) }
+            A4PdfGenerator.renameSavedPdf(appContext, item, newName)
+                .onSuccess {
+                    refreshSavedPdfs(appContext)
+                    _uiState.update { it.copy(infoMessage = "Đã đổi tên file PDF") }
+                }
                 .onFailure { e -> showError(e.localizedMessage ?: "Không thể đổi tên file PDF.") }
         }
     }
@@ -257,21 +390,24 @@ class ScanPdfViewModel : ViewModel() {
     fun generatePdf(context: Context) {
         val snapshot = _uiState.value
         if (snapshot.pages.isEmpty() || snapshot.isGenerating) return
+        val appContext = context.applicationContext
 
         viewModelScope.launch {
             _uiState.update { it.copy(isGenerating = true, errorMessage = null) }
             val result = A4PdfGenerator.generateA4Pdf(
-                context = context.applicationContext,
+                context = appContext,
                 pages = snapshot.pages,
                 rawFileName = snapshot.fileName,
                 marginMode = snapshot.marginMode,
+                qualityPreset = snapshot.qualityPreset,
                 autoLandscape = snapshot.autoLandscape
             )
 
             result.fold(
                 onSuccess = { generated ->
-                    val previews = A4PdfGenerator.renderPdfPreviewPages(generated.file)
-                    val updatedList = A4PdfGenerator.listSavedPdfs(context.applicationContext)
+                    val previews = A4PdfGenerator.renderPdfPreviewPages(appContext, generated.uri)
+                    val updatedList = A4PdfGenerator.listSavedPdfs(appContext)
+                    val linked = A4PdfGenerator.getLinkedFolderUri(appContext) != null
                     _uiState.update {
                         it.copy(
                             isGenerating = false,
@@ -279,6 +415,7 @@ class ScanPdfViewModel : ViewModel() {
                             generatedPdf = generated,
                             previewBitmaps = previews,
                             savedPdfs = updatedList,
+                            isSafFolderLinked = linked,
                             fileName = ScanPdfUiState.defaultPdfName()
                         )
                     }

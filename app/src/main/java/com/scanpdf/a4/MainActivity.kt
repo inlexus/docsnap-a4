@@ -1,6 +1,7 @@
 package com.scanpdf.a4
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -22,6 +23,7 @@ import androidx.core.content.FileProvider
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.scanpdf.a4.pdf.A4PdfGenerator
 import com.scanpdf.a4.ui.MainScreen
 import com.scanpdf.a4.ui.ScanPdfViewModel
 import com.scanpdf.a4.ui.theme.ScanPdfTheme
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
                 var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
 
                 LaunchedEffect(Unit) {
+                    A4PdfGenerator.cleanupTempScans(this@MainActivity, emptySet())
                     viewModel.refreshSavedPdfs(this@MainActivity)
                 }
 
@@ -78,6 +81,14 @@ class MainActivity : ComponentActivity() {
                     viewModel.addHighResCapturedPages(this@MainActivity, uris)
                 }
 
+                val safFolderLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { treeUri ->
+                    if (treeUri != null) {
+                        viewModel.onSafFolderLinked(this@MainActivity, treeUri)
+                    }
+                }
+
                 MainScreen(
                     uiState = uiState,
                     onSelectTab = { tab -> viewModel.selectTab(tab, this@MainActivity) },
@@ -105,28 +116,38 @@ class MainActivity : ComponentActivity() {
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    onRemovePage = viewModel::removePage,
+                    onRemovePage = { id -> viewModel.removePage(this@MainActivity, id) },
                     onMovePage = viewModel::movePage,
                     onRotatePage = viewModel::rotatePage,
                     onEditPage = viewModel::openPageEditor,
                     onDismissPageEditor = viewModel::dismissPageEditor,
                     onSavePageEdit = viewModel::updatePageCropAndFilter,
-                    onClearAll = viewModel::clearAllPages,
+                    onClearAll = { viewModel.clearAllPages(this@MainActivity) },
                     onOpenExportSheet = viewModel::openExportSheet,
                     onDismissExportSheet = viewModel::dismissExportSheet,
                     onFileNameChange = viewModel::updateFileName,
                     onMarginModeChange = viewModel::updateMarginMode,
+                    onQualityPresetChange = viewModel::updateQualityPreset,
                     onAutoLandscapeChange = viewModel::updateAutoLandscape,
                     onGeneratePdfClick = { viewModel.generatePdf(this@MainActivity) },
-                    onPreviewSavedPdf = viewModel::previewSavedPdf,
-                    onRenameSavedPdf = { file, newName ->
-                        viewModel.renameSavedPdf(this@MainActivity, file, newName)
+                    onLinkFolderClick = {
+                        safFolderLauncher.launch(A4PdfGenerator.initialDocumentsScanPdfUri())
                     },
-                    onDeleteSavedPdf = { file -> viewModel.deleteSavedPdf(this@MainActivity, file) },
+                    onPreviewSavedPdf = { item -> viewModel.previewSavedPdf(this@MainActivity, item) },
+                    onRenameSavedPdf = { item, newName ->
+                        viewModel.renameSavedPdf(this@MainActivity, item, newName)
+                    },
+                    onDeleteSavedPdf = { item -> viewModel.deleteSavedPdf(this@MainActivity, item) },
+                    onToggleSelectionMode = viewModel::toggleSelectionMode,
+                    onTogglePdfSelection = viewModel::togglePdfSelection,
+                    onSelectAllPdfs = viewModel::selectAllPdfs,
+                    onDeleteSelectedPdfs = { viewModel.deleteSelectedPdfs(this@MainActivity) },
+                    onDeleteAllPdfs = { viewModel.deleteAllPdfs(this@MainActivity) },
                     onDismissError = viewModel::dismissError,
+                    onDismissInfo = viewModel::dismissInfo,
                     onDismissGeneratedPdf = viewModel::dismissGeneratedPdf,
-                    onSharePdf = ::sharePdfFile,
-                    onOpenPdf = ::openPdfFile
+                    onSharePdf = ::sharePdfUri,
+                    onOpenPdf = ::openPdfUri
                 )
             }
         }
@@ -142,28 +163,35 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun sharePdfFile(file: File) {
-        val uri = FileProvider.getUriForFile(
-            this,
-            "${packageName}.fileprovider",
-            file
-        )
+    private fun toShareableUri(uri: Uri): Uri {
+        return if (uri.scheme == "file") {
+            val filePath = uri.path ?: return uri
+            FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                File(filePath)
+            )
+        } else {
+            uri
+        }
+    }
+
+    private fun sharePdfUri(uri: Uri) {
+        val shareUri = toShareableUri(uri)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_STREAM, shareUri)
+            clipData = ClipData.newRawUri("", shareUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Chia sẻ file PDF A4"))
     }
 
-    private fun openPdfFile(file: File) {
-        val uri = FileProvider.getUriForFile(
-            this,
-            "${packageName}.fileprovider",
-            file
-        )
+    private fun openPdfUri(uri: Uri) {
+        val openUri = toShareableUri(uri)
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/pdf")
+            setDataAndType(openUri, "application/pdf")
+            clipData = ClipData.newRawUri("", openUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {

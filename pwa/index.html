@@ -22,6 +22,7 @@
   <!-- Hidden native file inputs -->
   <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />
   <input id="galleryInput" type="file" accept="image/*" multiple hidden />
+  <input id="importPdfInput" type="file" accept="application/pdf" multiple hidden />
 
   <!-- Main App Shell -->
   <div id="appShell" class="app-shell">
@@ -37,7 +38,7 @@
         </div>
         <div class="brand-titles">
           <h1>DocSnap A4</h1>
-          <p id="headerSubtitle">PWA Đa Nền Tảng • Offline 100%</p>
+          <p id="headerSubtitle">v1.1 • Offline 100%</p>
         </div>
       </div>
 
@@ -57,15 +58,14 @@
     <main class="main-content">
       <!-- TAB 1: SCANNER -->
       <section id="tabScanner" class="tab-view active">
-        <!-- Empty State -->
         <div id="emptyScannerState" class="empty-scanner">
           <div class="hero-banner">
             <div class="hero-tag">
               <span class="dot"></span>
-              <span>CHUẨN IN A4 • 300 DPI • OFFLINE 100%</span>
+              <span>CHUẨN A4 • NÉN NHẸ 200 DPI • OFFLINE 100%</span>
             </div>
             <h2>Quét & Đóng gói PDF cỡ A4</h2>
-            <p>Chụp nhiều trang tài liệu bằng camera gốc sắc nét, tự động bắt viền giấy, lọc trắng sáng và xuất thành 1 file PDF chuẩn A4 (210 × 297 mm).</p>
+            <p>Chụp nhiều trang tài liệu bằng camera gốc sắc nét, tự động bắt viền giấy, lọc trắng sáng và xuất thành 1 file PDF dung lượng nhẹ chuẩn A4 (210 × 297 mm).</p>
           </div>
 
           <div class="section-label">Chọn phương thức thêm trang</div>
@@ -101,7 +101,6 @@
           </button>
         </div>
 
-        <!-- Workspace State (when pages > 0) -->
         <div id="workspaceState" class="workspace-state" hidden>
           <div class="quick-add-bar">
             <button id="btnAddCamera" class="btn btn-primary flex-1" type="button">
@@ -130,13 +129,29 @@
 
       <!-- TAB 2: SAVED PDF LIBRARY -->
       <section id="tabHistory" class="tab-view" hidden>
+        <div id="historyToolbar" class="history-toolbar">
+          <button id="btnImportPdf" class="btn btn-tonal btn-sm" type="button">📥 Nhập PDF</button>
+          <div id="historyNormalActions" class="toolbar-right-group">
+            <button id="btnToggleSelectMode" class="btn btn-outline btn-sm" type="button" hidden>Chọn xóa</button>
+            <button id="btnDeleteAllPdfs" class="btn btn-danger-ghost btn-sm" type="button" hidden>Xóa tất cả</button>
+          </div>
+          <div id="historySelectActions" class="toolbar-right-group" hidden>
+            <button id="btnSelectAllPdfs" class="btn btn-outline btn-sm" type="button">Tất cả</button>
+            <button id="btnDeleteSelectedPdfs" class="btn btn-danger btn-sm" type="button">Xóa (0)</button>
+            <button id="btnCancelSelectMode" class="btn btn-outline btn-sm" type="button">Xong</button>
+          </div>
+        </div>
+
         <div id="emptyHistoryState" class="empty-history">
           <div class="empty-folder-icon">
             <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           </div>
           <h3>Chưa có tài liệu PDF nào</h3>
-          <p>Các file PDF A4 bạn tạo sẽ lưu Offline ngay trên thiết bị kèm ảnh thu nhỏ trang đầu để xem lại, đổi tên hoặc gửi Zalo bất cứ lúc nào.</p>
-          <button id="btnHistoryGoScan" class="btn btn-primary" type="button">Tạo file PDF đầu tiên</button>
+          <p>Các file PDF A4 bạn tạo sẽ lưu Offline duy nhất 1 bản ngay trong máy. Bạn cũng có thể bấm "Nhập PDF" để nạp file cũ từ bộ nhớ máy.</p>
+          <div class="empty-history-btns">
+            <button id="btnHistoryGoScan" class="btn btn-primary" type="button">Tạo PDF đầu tiên</button>
+            <button id="btnEmptyImportPdf" class="btn btn-outline" type="button">📥 Nhập PDF có sẵn</button>
+          </div>
         </div>
 
         <div id="historyListContainer" class="history-container" hidden>
@@ -175,6 +190,22 @@
       <div class="input-suffix-wrap">
         <input id="pdfFileNameInput" type="text" placeholder="TaiLieu_..." autocomplete="off" />
         <span class="input-suffix">.pdf</span>
+      </div>
+
+      <div class="field-label">Chất lượng & dung lượng (JPEG)</div>
+      <div class="quality-row">
+        <button id="qualityLight" class="seg-btn quality-btn" type="button" data-quality="light">
+          <strong>Nhẹ</strong>
+          <small>150 DPI</small>
+        </button>
+        <button id="qualityStandard" class="seg-btn quality-btn active" type="button" data-quality="standard">
+          <strong>Tiêu chuẩn</strong>
+          <small>200 DPI</small>
+        </button>
+        <button id="qualityHigh" class="seg-btn quality-btn" type="button" data-quality="high">
+          <strong>Nét cao</strong>
+          <small>300 DPI</small>
+        </button>
       </div>
 
       <div class="field-label">Căn lề trang A4 (210 × 297 mm)</div>

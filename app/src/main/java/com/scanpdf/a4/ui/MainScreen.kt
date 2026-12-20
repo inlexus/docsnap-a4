@@ -1,6 +1,8 @@
 package com.scanpdf.a4.ui
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -45,21 +47,26 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -112,8 +119,8 @@ import com.scanpdf.a4.model.ScannedPage
 import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
 import com.scanpdf.a4.pdf.GeneratedPdf
+import com.scanpdf.a4.pdf.PdfQualityPreset
 import com.scanpdf.a4.pdf.SavedPdfItem
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,15 +144,23 @@ fun MainScreen(
     onDismissExportSheet: () -> Unit,
     onFileNameChange: (String) -> Unit,
     onMarginModeChange: (A4MarginMode) -> Unit,
+    onQualityPresetChange: (PdfQualityPreset) -> Unit,
     onAutoLandscapeChange: (Boolean) -> Unit,
     onGeneratePdfClick: () -> Unit,
+    onLinkFolderClick: () -> Unit,
     onPreviewSavedPdf: (SavedPdfItem) -> Unit,
-    onRenameSavedPdf: (File, String) -> Unit,
-    onDeleteSavedPdf: (File) -> Unit,
+    onRenameSavedPdf: (SavedPdfItem, String) -> Unit,
+    onDeleteSavedPdf: (SavedPdfItem) -> Unit,
+    onToggleSelectionMode: () -> Unit,
+    onTogglePdfSelection: (Uri) -> Unit,
+    onSelectAllPdfs: () -> Unit,
+    onDeleteSelectedPdfs: () -> Unit,
+    onDeleteAllPdfs: () -> Unit,
     onDismissError: () -> Unit,
+    onDismissInfo: () -> Unit,
     onDismissGeneratedPdf: () -> Unit,
-    onSharePdf: (File) -> Unit,
-    onOpenPdf: (File) -> Unit
+    onSharePdf: (Uri) -> Unit,
+    onOpenPdf: (Uri) -> Unit
 ) {
     // Exclusive full-screen views so underlying Scaffold never intercepts touches or insets
     val editingPage = uiState.pages.firstOrNull { it.id == uiState.editingPageId }
@@ -172,8 +187,8 @@ fun MainScreen(
                 onDismissGeneratedPdf()
                 onClearAll()
             },
-            onShare = { onSharePdf(generatedPdf.file) },
-            onOpen = { onOpenPdf(generatedPdf.file) }
+            onShare = { onSharePdf(generatedPdf.uri) },
+            onOpen = { onOpenPdf(generatedPdf.uri) }
         )
         return
     }
@@ -185,6 +200,13 @@ fun MainScreen(
         uiState.errorMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             onDismissError()
+        }
+    }
+
+    LaunchedEffect(uiState.infoMessage) {
+        uiState.infoMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            onDismissInfo()
         }
     }
 
@@ -222,10 +244,10 @@ fun MainScreen(
                             )
                             Text(
                                 text = if (uiState.currentTab == MainTab.SCANNER) {
-                                    if (uiState.pages.isEmpty()) " Chuẩn in ấn 210 × 297 mm".trim()
+                                    if (uiState.pages.isEmpty()) "Chuẩn in ấn 210 × 297 mm"
                                     else "Đang soạn ${uiState.pages.size} trang A4"
                                 } else {
-                                    "Kho lưu trữ (${uiState.savedPdfs.size} tài liệu)"
+                                    "Documents/ScanPDF (${uiState.savedPdfs.size} file)"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -337,11 +359,20 @@ fun MainScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
                     savedPdfs = uiState.savedPdfs,
+                    isSafFolderLinked = uiState.isSafFolderLinked,
+                    isSelectionMode = uiState.isSelectionMode,
+                    selectedPdfUris = uiState.selectedPdfUris,
+                    onLinkFolderClick = onLinkFolderClick,
                     onPreviewPdf = onPreviewSavedPdf,
                     onRenamePdf = onRenameSavedPdf,
-                    onSharePdf = onSharePdf,
-                    onOpenPdf = onOpenPdf,
+                    onSharePdf = { item -> onSharePdf(item.uri) },
+                    onOpenPdf = { item -> onOpenPdf(item.uri) },
                     onDeletePdf = onDeleteSavedPdf,
+                    onToggleSelectionMode = onToggleSelectionMode,
+                    onTogglePdfSelection = onTogglePdfSelection,
+                    onSelectAllPdfs = onSelectAllPdfs,
+                    onDeleteSelectedPdfs = onDeleteSelectedPdfs,
+                    onDeleteAllPdfs = onDeleteAllPdfs,
                     onGoToScanner = { onSelectTab(MainTab.SCANNER) }
                 )
             }
@@ -353,7 +384,7 @@ fun MainScreen(
             onDismissRequest = { showResetWorkspaceDialog = false },
             title = { Text("Bắt đầu tài liệu mới?") },
             text = {
-                Text("Bỏ ${uiState.pages.size} trang đang soạn hiện tại để tạo bản quét mới? (Các file PDF đã lưu trong mục Tài liệu không bị ảnh hưởng).")
+                Text("Bỏ ${uiState.pages.size} trang đang soạn hiện tại để tạo bản quét mới? (Các file PDF đã lưu trong Documents/ScanPDF không bị ảnh hưởng).")
             },
             confirmButton = {
                 TextButton(
@@ -379,6 +410,7 @@ fun MainScreen(
             onDismiss = onDismissExportSheet,
             onFileNameChange = onFileNameChange,
             onMarginModeChange = onMarginModeChange,
+            onQualityPresetChange = onQualityPresetChange,
             onAutoLandscapeChange = onAutoLandscapeChange,
             onGeneratePdfClick = onGeneratePdfClick
         )
@@ -398,7 +430,6 @@ private fun EmptyScannerView(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Gradient Hero Banner
         Card(
             shape = RoundedCornerShape(22.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -435,10 +466,12 @@ private fun EmptyScannerView(
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "CHUẨN A4 • ĐỘ NÉT CAO 350+ DPI",
+                                text = "CHUẨN A4 • NÉN JPEG GỌN NHẸ • 1 BẢN DUY NHẤT",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -451,7 +484,7 @@ private fun EmptyScannerView(
                     )
 
                     Text(
-                        text = "Chụp nhiều trang bằng camera gốc sắc nét, tự động cắt viền, lọc trắng giấy và xuất ra 1 file PDF chuẩn khổ in A4.",
+                        text = "Lưu trực tiếp tại Documents/ScanPDF (gỡ app không mất file), dung lượng nhẹ hơn 20–40 lần và giữ nguyên độ sắc nét chữ.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.9f)
                     )
@@ -467,7 +500,6 @@ private fun EmptyScannerView(
             modifier = Modifier.padding(top = 4.dp, start = 4.dp)
         )
 
-        // Primary Option Card: High-Res Camera
         ActionMethodCard(
             icon = Icons.Default.CameraAlt,
             title = "Chụp nét cao (Khuyên dùng)",
@@ -476,7 +508,6 @@ private fun EmptyScannerView(
             onClick = onHighResCameraClick
         )
 
-        // Secondary Option Card: ML Kit AI Scanner
         ActionMethodCard(
             icon = Icons.Default.AutoAwesome,
             title = "Quét AI tự nắn thẳng",
@@ -485,7 +516,6 @@ private fun EmptyScannerView(
             onClick = onScanDocumentClick
         )
 
-        // Tertiary Option Card: Photo Gallery
         ActionMethodCard(
             icon = Icons.Default.PhotoLibrary,
             title = "Chọn ảnh từ Thư viện",
@@ -574,7 +604,6 @@ private fun ScannerWorkspaceView(
     onOpenExportSheet: () -> Unit
 ) {
     Column(modifier = modifier) {
-        // Sleek quick-add toolbar
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 1.dp
@@ -654,7 +683,6 @@ private fun ScannerWorkspaceView(
             }
         }
 
-        // Bottom Export CTA Bar
         Surface(
             tonalElevation = 4.dp,
             shadowElevation = 10.dp,
@@ -703,7 +731,6 @@ private fun PageGridCard(
         A4PdfGenerator.filterMatrixValues(page.filter)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
     }
 
-    // Load actual cropped & rotated bitmap so the card thumbnail accurately reflects edits
     val processedThumb by produceState<Bitmap?>(
         initialValue = null,
         page.uri,
@@ -720,7 +747,6 @@ private fun PageGridCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
-            // A4 sheet preview stage
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -750,7 +776,6 @@ private fun PageGridCard(
                     )
                 }
 
-                // Page number pill
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
@@ -769,7 +794,6 @@ private fun PageGridCard(
                     }
                 }
 
-                // Status tag (Cropped / Filter)
                 if (page.filter != DocumentFilter.ORIGINAL || !page.cropRect.isFull) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -857,6 +881,7 @@ private fun ExportPdfBottomSheet(
     onDismiss: () -> Unit,
     onFileNameChange: (String) -> Unit,
     onMarginModeChange: (A4MarginMode) -> Unit,
+    onQualityPresetChange: (PdfQualityPreset) -> Unit,
     onAutoLandscapeChange: (Boolean) -> Unit,
     onGeneratePdfClick: () -> Unit
 ) {
@@ -892,6 +917,34 @@ private fun ExportPdfBottomSheet(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Chất lượng & dung lượng (JPEG)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PdfQualityPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = uiState.qualityPreset == preset,
+                            onClick = { onQualityPresetChange(preset) },
+                            label = {
+                                Text(
+                                    text = "${preset.label}\n${preset.subtitle}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -953,7 +1006,7 @@ private fun ExportPdfBottomSheet(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Đang đóng gói PDF A4...")
+                    Text("Đang nén & đóng gói A4...")
                 } else {
                     Icon(imageVector = Icons.Default.PictureAsPdf, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -972,70 +1025,138 @@ private fun ExportPdfBottomSheet(
 private fun SavedPdfsHistoryView(
     modifier: Modifier = Modifier,
     savedPdfs: List<SavedPdfItem>,
+    isSafFolderLinked: Boolean,
+    isSelectionMode: Boolean,
+    selectedPdfUris: Set<Uri>,
+    onLinkFolderClick: () -> Unit,
     onPreviewPdf: (SavedPdfItem) -> Unit,
-    onRenamePdf: (File, String) -> Unit,
-    onSharePdf: (File) -> Unit,
-    onOpenPdf: (File) -> Unit,
-    onDeletePdf: (File) -> Unit,
+    onRenamePdf: (SavedPdfItem, String) -> Unit,
+    onSharePdf: (SavedPdfItem) -> Unit,
+    onOpenPdf: (SavedPdfItem) -> Unit,
+    onDeletePdf: (SavedPdfItem) -> Unit,
+    onToggleSelectionMode: () -> Unit,
+    onTogglePdfSelection: (Uri) -> Unit,
+    onSelectAllPdfs: () -> Unit,
+    onDeleteSelectedPdfs: () -> Unit,
+    onDeleteAllPdfs: () -> Unit,
     onGoToScanner: () -> Unit
 ) {
     var pendingDeleteItem by remember { mutableStateOf<SavedPdfItem?>(null) }
     var pendingRenameItem by remember { mutableStateOf<SavedPdfItem?>(null) }
+    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+    var showDeleteAllDialog by remember { mutableStateOf(false) }
     var renameInput by remember { mutableStateOf("") }
 
-    if (savedPdfs.isEmpty()) {
-        Column(
-            modifier = modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Surface(
-                modifier = Modifier.size(84.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(42.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+    val showSafBanner = !isSafFolderLinked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (showSafBanner) {
+            item(key = "saf_banner") {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Không thấy file scan từ bản cũ?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            text = "Liên kết thư mục Documents/ScanPDF đúng 1 lần để app hiển thị đầy đủ file PDF cũ kể cả sau khi gỡ và cài lại app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        FilledTonalButton(
+                            onClick = onLinkFolderClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Liên kết Documents/ScanPDF", maxLines = 1)
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-                text = "Chưa có tài liệu PDF nào",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Các file PDF A4 bạn tạo sẽ tự động lưu tại đây kèm ảnh thu nhỏ trang đầu để dễ dàng tìm, đổi tên hoặc chia sẻ.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(22.dp))
-            Button(
-                onClick = onGoToScanner,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Tạo file PDF đầu tiên")
-            }
         }
-    } else {
-        val totalBytes = remember(savedPdfs) { savedPdfs.sumOf { it.fileSizeBytes } }
 
-        LazyColumn(
-            modifier = modifier,
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
+        if (savedPdfs.isEmpty()) {
+            item(key = "empty_history") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp, horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        modifier = Modifier.size(84.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(42.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = "Chưa có tài liệu PDF nào",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Mọi file PDF A4 được lưu duy nhất tại Documents/ScanPDF — khi gỡ app, file của bạn vẫn còn nguyên trong máy.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Button(
+                        onClick = onGoToScanner,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Tạo file PDF đầu tiên")
+                    }
+                }
+            }
+        } else {
+            item(key = "history_summary") {
+                val totalBytes = remember(savedPdfs) { savedPdfs.sumOf { it.fileSizeBytes } }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -1053,7 +1174,7 @@ private fun SavedPdfsHistoryView(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Tổng ${formatBytes(totalBytes)} • Documents/ScanPDF",
+                            text = "Tổng ${formatBytes(totalBytes)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -1061,16 +1182,84 @@ private fun SavedPdfsHistoryView(
                 }
             }
 
-            items(items = savedPdfs, key = { it.file.absolutePath }) { item ->
+            item(key = "history_toolbar") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isSelectionMode) {
+                        OutlinedButton(
+                            onClick = onSelectAllPdfs,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            val allSelected = selectedPdfUris.size == savedPdfs.size
+                            Text(if (allSelected) "Bỏ chọn" else "Tất cả", maxLines = 1)
+                        }
+                        Button(
+                            onClick = { showDeleteSelectedDialog = true },
+                            enabled = selectedPdfUris.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Xóa (${selectedPdfUris.size})", maxLines = 1)
+                        }
+                        TextButton(onClick = onToggleSelectionMode) {
+                            Text("Xong", maxLines = 1)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onToggleSelectionMode,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Chọn xóa", maxLines = 1)
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showDeleteAllDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Xóa tất cả",
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(items = savedPdfs, key = { it.uri.toString() }) { item ->
+                val isSelected = item.uri in selectedPdfUris
                 SavedPdfCard(
                     item = item,
-                    onPreview = { onPreviewPdf(item) },
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    onClick = {
+                        if (isSelectionMode) onTogglePdfSelection(item.uri) else onPreviewPdf(item)
+                    },
                     onRename = {
                         renameInput = item.displayName.replace(Regex("(?i)\\.pdf$"), "")
                         pendingRenameItem = item
                     },
-                    onShare = { onSharePdf(item.file) },
-                    onOpen = { onOpenPdf(item.file) },
+                    onShare = { onSharePdf(item) },
+                    onOpen = { onOpenPdf(item) },
                     onDelete = { pendingDeleteItem = item }
                 )
             }
@@ -1094,7 +1283,7 @@ private fun SavedPdfsHistoryView(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onRenamePdf(target.file, renameInput)
+                        onRenamePdf(target, renameInput)
                         pendingRenameItem = null
                     }
                 ) {
@@ -1112,12 +1301,12 @@ private fun SavedPdfsHistoryView(
     pendingDeleteItem?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteItem = null },
-            title = { Text("Xóa file PDF?") },
-            text = { Text("Bạn có chắc muốn xóa \"${target.displayName}\" khỏi kho tài liệu trong ứng dụng?") },
+            title = { Text("Xóa vĩnh viễn file PDF?") },
+            text = { Text("File \"${target.displayName}\" sẽ bị xóa thật khỏi thư mục Documents/ScanPDF để giải phóng bộ nhớ.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeletePdf(target.file)
+                        onDeletePdf(target)
                         pendingDeleteItem = null
                     }
                 ) {
@@ -1131,33 +1320,101 @@ private fun SavedPdfsHistoryView(
             }
         )
     }
+
+    if (showDeleteSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = { Text("Xóa ${selectedPdfUris.size} file đã chọn?") },
+            text = { Text("Các file PDF này sẽ bị xóa thật khỏi thư mục Documents/ScanPDF để giải phóng bộ nhớ.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSelectedDialog = false
+                        onDeleteSelectedPdfs()
+                    }
+                ) {
+                    Text("Xóa", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedDialog = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
+    if (showDeleteAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllDialog = false },
+            title = { Text("Xóa tất cả ${savedPdfs.size} file PDF?") },
+            text = { Text("Toàn bộ file PDF trong danh sách sẽ bị xóa thật khỏi Documents/ScanPDF. Hành động này không thể hoàn tác.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAllDialog = false
+                        onDeleteAllPdfs()
+                    }
+                ) {
+                    Text("Xóa tất cả", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllDialog = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun SavedPdfCard(
     item: SavedPdfItem,
-    onPreview: () -> Unit,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val firstPageThumb by produceState<Bitmap?>(initialValue = null, item.file.absolutePath, item.lastModifiedMillis) {
-        value = A4PdfGenerator.renderFirstPageThumbnail(item.file)
+    val context = LocalContext.current
+    val firstPageThumb by produceState<Bitmap?>(
+        initialValue = null,
+        item.uri,
+        item.lastModifiedMillis
+    ) {
+        value = A4PdfGenerator.renderFirstPageThumbnail(context, item.uri)
     }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPreview),
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Miniature A4 Page-1 preview thumbnail
+                if (isSelectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(width = 56.dp, height = 78.dp)
@@ -1226,55 +1483,57 @@ private fun SavedPdfCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(modifier = Modifier.height(2.dp))
+            if (!isSelectionMode) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(2.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = onPreview,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Xem", maxLines = 1)
-                }
-                TextButton(
-                    onClick = onShare,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Chia sẻ", maxLines = 1)
-                }
-                TextButton(
-                    onClick = onOpen,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Mở", maxLines = 1)
-                }
-                Row {
-                    IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Đổi tên",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    TextButton(
+                        onClick = onClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Xem", maxLines = 1)
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Xóa file",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    TextButton(
+                        onClick = onShare,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Chia sẻ", maxLines = 1)
+                    }
+                    TextButton(
+                        onClick = onOpen,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Mở", maxLines = 1)
+                    }
+                    Row {
+                        IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Đổi tên",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Xóa file",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

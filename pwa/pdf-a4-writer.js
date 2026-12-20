@@ -1,5 +1,5 @@
 /**
- * DocSnap A4 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
+ * DocSnap A4 v1.1.0 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
  * Works 100% offline on iOS Safari, Android Chrome, and Desktop browsers.
  */
 (function (global) {
@@ -9,8 +9,13 @@
   const A4_WIDTH_PT = 595.28;
   const A4_HEIGHT_PT = 841.89;
 
-  // 3508px (~300 DPI A4 height = 2480x3508 = 8.7MP) stays safely within iOS Safari's 16.7MP canvas cap
-  const MAX_PDF_SIDE_PX = 3508;
+  const QUALITY_PRESETS = {
+    light: { label: 'Nhẹ (150 DPI)', maxSide: 1754, jpegQuality: 0.68 },
+    standard: { label: 'Tiêu chuẩn (200 DPI)', maxSide: 2339, jpegQuality: 0.76 },
+    high: { label: 'Nét cao (300 DPI)', maxSide: 3508, jpegQuality: 0.84 }
+  };
+
+  const DEFAULT_PDF_SIDE_PX = QUALITY_PRESETS.standard.maxSide;
   const AUTO_CROP_ANALYSIS_SIDE = 400;
 
   function isFullCrop(rect) {
@@ -221,7 +226,7 @@
   }
 
   /**
-   * Fast pixel-level LUT filter compatible with ALL iOS Safari and Android Chrome versions.
+   * Fast pixel-level LUT filter with background whitening for smaller JPEG sizes.
    */
   function applyFilterInPlace(ctx, w, h, filter) {
     if (!filter || filter === 'original') return;
@@ -234,7 +239,10 @@
       const contrast = 1.35;
       const intercept = 128 * (1 - contrast) + 8;
       for (let v = 0; v < 256; v++) {
-        lut[v] = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
+        let out = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
+        // Clean near-white paper grain to pure white for much better JPEG compression
+        if (out > 228) out = 255;
+        lut[v] = out;
       }
       for (let i = 0; i < d.length; i += 4) {
         d[i] = lut[d[i]];
@@ -245,7 +253,10 @@
       const contrast = 1.62;
       const intercept = 128 * (1 - contrast) + 12;
       for (let v = 0; v < 256; v++) {
-        lut[v] = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
+        let out = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
+        if (out > 208) out = 255;
+        else if (out < 38) out = 0;
+        lut[v] = out;
       }
       for (let i = 0; i < d.length; i += 4) {
         const gray = ((d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000) | 0;
@@ -266,12 +277,11 @@
     const rot = (((options.rotationDegrees || 0) % 360) + 360) % 360;
     const crop = options.cropRect || { left: 0, top: 0, right: 1, bottom: 1 };
     const filter = options.filter || 'original';
-    const maxSide = options.maxSide || MAX_PDF_SIDE_PX;
+    const maxSide = options.maxSide || DEFAULT_PDF_SIDE_PX;
 
     const srcW = img.naturalWidth || img.width;
     const srcH = img.naturalHeight || img.height;
 
-    // Pre-scale source dimensions so intermediate canvas never exceeds iOS 16.7MP limit
     const baseScale = Math.min(1, maxSide / Math.max(srcW, srcH));
     const drawW = Math.max(1, Math.round(srcW * baseScale));
     const drawH = Math.max(1, Math.round(srcH * baseScale));
@@ -313,7 +323,6 @@
     const oCtx = outCanvas.getContext('2d', { willReadFrequently: filter !== 'original' });
     oCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-    // Free intermediate canvas memory immediately for iOS Safari
     rotCanvas.width = 1;
     rotCanvas.height = 1;
 
@@ -338,12 +347,12 @@
     });
   }
 
-  function renderA4SheetPreviewBlob(pageCanvas, marginPt, autoLandscape, targetWidthPx) {
+  function renderA4SheetThumbnailBlob(pageCanvas, marginPt, autoLandscape, targetWidthPx) {
     const useLandscape = Boolean(autoLandscape && pageCanvas.width > pageCanvas.height);
     const pageW = useLandscape ? A4_HEIGHT_PT : A4_WIDTH_PT;
     const pageH = useLandscape ? A4_WIDTH_PT : A4_HEIGHT_PT;
 
-    const outW = targetWidthPx || 960;
+    const outW = targetWidthPx || 280;
     const ptToPx = outW / pageW;
     const outH = Math.max(1, Math.round(pageH * ptToPx));
 
@@ -372,7 +381,7 @@
           resolve(blob);
         },
         'image/jpeg',
-        0.86
+        0.78
       );
     });
   }
@@ -399,13 +408,6 @@
       byteOffset += u8.length;
     }
 
-    // Object numbering:
-    // 1 = Catalog
-    // 2 = Pages
-    // For page i (0..N-1):
-    //   imgObj = 3 + i * 3
-    //   contentObj = 4 + i * 3
-    //   pageObj = 5 + i * 3
     const pageCount = encodedPages.length;
     const totalObjects = 2 + pageCount * 3;
     const offsets = new Array(totalObjects + 1).fill(0);
@@ -444,7 +446,6 @@
       const xPt = (pageW - drawnW) / 2;
       const yPt = (pageH - drawnH) / 2;
 
-      // Image XObject
       offsets[imgObj] = byteOffset;
       pushStr(
         `${imgObj} 0 obj\n` +
@@ -455,7 +456,6 @@
       pushBytes(p.jpegBytes);
       pushStr('\nendstream\nendobj\n');
 
-      // Content stream (fill white A4 background + draw centered image)
       const streamCommands =
         `q\n` +
         `1 1 1 rg\n` +
@@ -470,7 +470,6 @@
       pushBytes(streamBytes);
       pushStr('\nendstream\nendobj\n');
 
-      // Page object
       offsets[pageObj] = byteOffset;
       pushStr(
         `${pageObj} 0 obj\n` +
@@ -496,9 +495,62 @@
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
+  function arrayBufferToLatin1(bytes) {
+    const chunkSize = 0x8000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return parts.join('');
+  }
+
+  /**
+   * Extracts embedded JPEG (/DCTDecode) image streams directly from a PDF ArrayBuffer
+   * so we do NOT need to store duplicate previewBuffers in IndexedDB!
+   */
+  function extractJpegBlobsFromPdfBuffer(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const text = arrayBufferToLatin1(bytes);
+    const blobs = [];
+
+    const dictRegex = /<<([\s\S]*?)>>\s*stream\r?\n/g;
+    let match;
+    while ((match = dictRegex.exec(text)) !== null) {
+      const dict = match[1];
+      if (!/\/Subtype\s*\/Image\b/.test(dict)) continue;
+      if (!/\/Filter\s*(?:\[\s*)?\/DCTDecode\b/.test(dict)) continue;
+
+      const lenMatch = dict.match(/\/Length\s+(\d+)\b/);
+      if (!lenMatch) continue;
+      const length = parseInt(lenMatch[1], 10);
+      if (!Number.isFinite(length) || length <= 4) continue;
+
+      const startIdx = match.index + match[0].length;
+      const endIdx = startIdx + length;
+      if (endIdx > bytes.length) continue;
+
+      // Verify JPEG SOI marker (0xFF 0xD8)
+      if (bytes[startIdx] === 0xFF && bytes[startIdx + 1] === 0xD8) {
+        const slice = bytes.slice(startIdx, endIdx);
+        blobs.push(new Blob([slice], { type: 'image/jpeg' }));
+      }
+    }
+    return blobs;
+  }
+
+  /**
+   * Estimates page count from a PDF ArrayBuffer by counting /Type /Page dictionaries (excluding /Pages).
+   */
+  function estimatePdfPageCount(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const text = arrayBufferToLatin1(bytes);
+    const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
+    return matches ? matches.length : 1;
+  }
+
   /**
    * High-level pipeline: takes array of page items `{ blob, rotationDegrees, cropRect, filter }`
-   * and returns `{ pdfBlob, pagePreviewBlobs, thumbnailBlob }`.
+   * and returns `{ pdfBlob, thumbnailBlob }` (no redundant pagePreviewBlobs saved to IndexedDB).
    */
   async function generateA4PdfPackage(pages, options, onProgress) {
     if (!pages || !pages.length) {
@@ -506,9 +558,9 @@
     }
     const marginPt = typeof options.marginPt === 'number' ? options.marginPt : 20;
     const autoLandscape = Boolean(options.autoLandscape);
+    const preset = QUALITY_PRESETS[options.quality] || QUALITY_PRESETS.standard;
 
     const encodedPages = [];
-    const pagePreviewBlobs = [];
     let thumbnailBlob = null;
 
     for (let i = 0; i < pages.length; i++) {
@@ -519,42 +571,41 @@
         rotationDegrees: p.rotationDegrees,
         cropRect: p.cropRect,
         filter: p.filter,
-        maxSide: MAX_PDF_SIDE_PX
+        maxSide: preset.maxSide
       });
 
-      const jpegBytes = await canvasToJpegBytes(canvas, 0.90);
+      const jpegBytes = await canvasToJpegBytes(canvas, preset.jpegQuality);
       encodedPages.push({
         jpegBytes,
         width: canvas.width,
         height: canvas.height
       });
 
-      const previewBlob = await renderA4SheetPreviewBlob(canvas, marginPt, autoLandscape, 960);
-      pagePreviewBlobs.push(previewBlob);
-
       if (i === 0) {
-        thumbnailBlob = await renderA4SheetPreviewBlob(canvas, marginPt, autoLandscape, 280);
+        thumbnailBlob = await renderA4SheetThumbnailBlob(canvas, marginPt, autoLandscape, 280);
       }
 
       canvas.width = 1;
       canvas.height = 1;
-      // Yield briefly so mobile UI progress indicator updates smoothly
       await new Promise((r) => setTimeout(r, 10));
     }
 
     const pdfBlob = assembleA4PdfBlob(encodedPages, { marginPt, autoLandscape });
-    return { pdfBlob, pagePreviewBlobs, thumbnailBlob };
+    return { pdfBlob, thumbnailBlob };
   }
 
   global.DocSnapEngine = {
     A4_WIDTH_PT,
     A4_HEIGHT_PT,
+    QUALITY_PRESETS,
     isFullCrop,
     rotateCropRect90CW,
     loadImageFromBlobOrUrl,
     detectDocumentBounds,
     renderProcessedCanvas,
     generateA4PdfPackage,
-    assembleA4PdfBlob
+    assembleA4PdfBlob,
+    extractJpegBlobsFromPdfBuffer,
+    estimatePdfPageCount
   };
 })(window);
