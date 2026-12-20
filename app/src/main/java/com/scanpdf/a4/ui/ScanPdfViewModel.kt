@@ -6,7 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedCropRect
+import com.scanpdf.a4.model.NormalizedQuad
 import com.scanpdf.a4.model.ScannedPage
 import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
@@ -117,8 +117,12 @@ class ScanPdfViewModel : ViewModel() {
         val appContext = context.applicationContext
         viewModelScope.launch {
             val newPages = uris.map { uri ->
-                val autoCrop = DocumentAutoCropper.detectDocumentBounds(appContext, uri)
-                ScannedPage(uri = uri, cropRect = autoCrop)
+                val autoQuad = DocumentAutoCropper.detectDocumentQuad(appContext, uri)
+                ScannedPage(
+                    uri = uri,
+                    cropQuad = autoQuad,
+                    filter = DocumentFilter.ENHANCED
+                )
             }
             _uiState.update { state ->
                 state.copy(
@@ -163,7 +167,7 @@ class ScanPdfViewModel : ViewModel() {
                     if (page.id == id) {
                         page.copy(
                             rotationDegrees = (page.rotationDegrees + 90) % 360,
-                            cropRect = page.cropRect.rotated90Clockwise()
+                            cropQuad = page.cropQuad.rotated90Clockwise()
                         )
                     } else {
                         page
@@ -183,7 +187,7 @@ class ScanPdfViewModel : ViewModel() {
 
     fun updatePageCropAndFilter(
         id: String,
-        cropRect: NormalizedCropRect,
+        cropQuad: NormalizedQuad,
         filter: DocumentFilter,
         rotationDegrees: Int
     ) {
@@ -192,7 +196,7 @@ class ScanPdfViewModel : ViewModel() {
                 pages = state.pages.map { page ->
                     if (page.id == id) {
                         page.copy(
-                            cropRect = cropRect,
+                            cropQuad = cropQuad,
                             filter = filter,
                             rotationDegrees = rotationDegrees
                         )

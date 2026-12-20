@@ -1,4 +1,4 @@
-const CACHE_NAME = 'docsnap-a4-pwa-v1.1.0';
+const CACHE_NAME = 'docsnap-a4-pwa-v1.2.0';
 const CORE_ASSETS = [
   './',
   './index.html',

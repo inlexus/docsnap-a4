@@ -3,7 +3,7 @@
 
   const FILTER_LABELS = {
     original: 'Ảnh gốc',
-    enhanced: 'Tăng nét',
+    enhanced: 'Làm sạch',
     bw: 'Đen trắng'
   };
 
@@ -197,7 +197,7 @@
           blob,
           rotationDegrees: 0,
           cropRect: autoCrop,
-          filter: 'original',
+          filter: 'enhanced',
           thumbUrl: ''
         };
         page.thumbUrl = await buildPageThumbUrl(page);
@@ -224,7 +224,7 @@
     if (isScanner) {
       $('headerSubtitle').textContent = state.pages.length
         ? `Đang soạn ${state.pages.length} trang A4`
-        : 'v1.1 • Offline 100%';
+        : 'v1.2 • Offline 100%';
     } else {
       $('headerSubtitle').textContent = `Kho lưu trữ (${state.savedPdfs.length} tài liệu)`;
     }
@@ -1128,7 +1128,7 @@
       const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (hadController) {
-          showToast('Đã cập nhật DocSnap A4 v1.1.0 (dữ liệu cũ vẫn giữ nguyên)');
+          showToast('Đã cập nhật DocSnap A4 v1.2.0 (dữ liệu cũ vẫn giữ nguyên)');
         }
       });
       window.addEventListener('load', () => {

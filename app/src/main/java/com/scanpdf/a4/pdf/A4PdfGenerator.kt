@@ -8,8 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
@@ -21,7 +19,7 @@ import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.exifinterface.media.ExifInterface
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedCropRect
+import com.scanpdf.a4.model.NormalizedQuad
 import com.scanpdf.a4.model.ScannedPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,8 +28,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.util.Locale
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class A4MarginMode(val label: String, val marginPt: Float) {
@@ -166,13 +166,13 @@ object A4PdfGenerator {
                     context = context,
                     uri = scannedPage.uri,
                     userRotationDegrees = scannedPage.rotationDegrees,
-                    cropRect = scannedPage.cropRect,
+                    cropQuad = scannedPage.cropQuad,
                     maxSideLimit = qualityPreset.maxSidePx
                 ) ?: throw IllegalStateException("Không thể đọc ảnh trang ${index + 1}")
 
                 val scaledBitmap = scaleDownIfNeeded(rawBitmap, qualityPreset.maxSidePx)
                 val finalBitmap = if (scannedPage.filter != DocumentFilter.ORIGINAL) {
-                    applyFilterToOpaqueBitmap(scaledBitmap, scannedPage.filter)
+                    applyDocumentFilter(scaledBitmap, scannedPage.filter, recycleSource = true)
                 } else {
                     scaledBitmap
                 }
@@ -734,62 +734,181 @@ object A4PdfGenerator {
         maxSidePx: Int = 700
     ): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
-            loadProcessedBitmapWithLimit(
+            val raw = loadProcessedBitmapWithLimit(
                 context = context,
                 uri = page.uri,
                 userRotationDegrees = page.rotationDegrees,
-                cropRect = page.cropRect,
+                cropQuad = page.cropQuad,
                 maxSideLimit = maxSidePx
-            )
+            ) ?: return@runCatching null
+            if (page.filter != DocumentFilter.ORIGINAL) {
+                applyDocumentFilter(raw, page.filter, recycleSource = true)
+            } else {
+                raw
+            }
         }.getOrNull()
     }
 
-    fun filterMatrixValues(filter: DocumentFilter): FloatArray? {
-        return when (filter) {
-            DocumentFilter.ORIGINAL -> null
+    /**
+     * Local Illumination Normalization / Shadow Removal filter.
+     * Estimates smooth paper background brightness via downscale -> 3x3 max dilation -> 3x3 box blur
+     * -> bilinear upscale, then divides per channel in row bands to erase phone/hand shadows
+     * while preserving black text, blue ink signatures, and red stamps.
+     */
+    fun applyDocumentFilter(
+        source: Bitmap,
+        filter: DocumentFilter,
+        recycleSource: Boolean = true
+    ): Bitmap {
+        if (filter == DocumentFilter.ORIGINAL) return source
+
+        val w = source.width
+        val h = source.height
+        val longest = max(w, h).coerceAtLeast(1)
+
+        // 1. Estimate smooth local illumination background at low resolution (~56px max side)
+        val bgScale = 56f / longest.toFloat()
+        val bgW = (w * bgScale).roundToInt().coerceIn(12, w.coerceAtLeast(12))
+        val bgH = (h * bgScale).roundToInt().coerceIn(12, h.coerceAtLeast(12))
+
+        val downscaled = Bitmap.createScaledBitmap(source, bgW, bgH, true)
+        val rawSmall = IntArray(bgW * bgH)
+        downscaled.getPixels(rawSmall, 0, bgW, 0, 0, bgW, bgH)
+        if (downscaled !== source) {
+            downscaled.recycle()
+        }
+
+        // 1 pass of 3x3 per-channel maximum (morphological dilation erases dark ink/stamps)
+        val dilated = IntArray(bgW * bgH)
+        for (y in 0 until bgH) {
+            val y0 = (y - 1).coerceAtLeast(0)
+            val y1 = (y + 1).coerceAtMost(bgH - 1)
+            for (x in 0 until bgW) {
+                val x0 = (x - 1).coerceAtLeast(0)
+                val x1 = (x + 1).coerceAtMost(bgW - 1)
+                var maxR = 0
+                var maxG = 0
+                var maxB = 0
+                for (ny in y0..y1) {
+                    val rowOff = ny * bgW
+                    for (nx in x0..x1) {
+                        val c = rawSmall[rowOff + nx]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        if (r > maxR) maxR = r
+                        if (g > maxG) maxG = g
+                        if (b > maxB) maxB = b
+                    }
+                }
+                dilated[y * bgW + x] = Color.rgb(maxR, maxG, maxB)
+            }
+        }
+
+        // 1 pass of 3x3 box blur for smooth lighting gradient
+        val smoothed = IntArray(bgW * bgH)
+        for (y in 0 until bgH) {
+            val y0 = (y - 1).coerceAtLeast(0)
+            val y1 = (y + 1).coerceAtMost(bgH - 1)
+            for (x in 0 until bgW) {
+                val x0 = (x - 1).coerceAtLeast(0)
+                val x1 = (x + 1).coerceAtMost(bgW - 1)
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                var cnt = 0
+                for (ny in y0..y1) {
+                    val rowOff = ny * bgW
+                    for (nx in x0..x1) {
+                        val c = dilated[rowOff + nx]
+                        sumR += (c shr 16) and 0xFF
+                        sumG += (c shr 8) and 0xFF
+                        sumB += c and 0xFF
+                        cnt++
+                    }
+                }
+                smoothed[y * bgW + x] = Color.rgb(sumR / cnt, sumG / cnt, sumB / cnt)
+            }
+        }
+
+        val bgSmall = Bitmap.createBitmap(bgW, bgH, Bitmap.Config.ARGB_8888)
+        bgSmall.setPixels(smoothed, 0, bgW, 0, 0, bgW, bgH)
+        val bgFull = Bitmap.createScaledBitmap(bgSmall, w, h, true)
+        if (bgFull !== bgSmall) {
+            bgSmall.recycle()
+        }
+
+        // 2. Precompute tone-curve LUT
+        val lut = IntArray(256)
+        when (filter) {
             DocumentFilter.ENHANCED -> {
-                val contrast = 1.35f
-                val brightness = -20f
-                floatArrayOf(
-                    contrast, 0f, 0f, 0f, brightness,
-                    0f, contrast, 0f, 0f, brightness,
-                    0f, 0f, contrast, 0f, brightness,
-                    0f, 0f, 0f, 1f, 0f
-                )
+                for (v in 0..255) {
+                    lut[v] = if (v >= 232) {
+                        255
+                    } else {
+                        val t = ((v - 18f) / 214f).coerceIn(0f, 1f)
+                        (t.pow(1.18f) * 255f).roundToInt().coerceIn(0, 255)
+                    }
+                }
             }
             DocumentFilter.BLACK_AND_WHITE -> {
-                val gray = ColorMatrix().apply { setSaturation(0f) }
-                val contrast = 1.62f
-                val brightness = -42f
-                val contrastMatrix = ColorMatrix(
-                    floatArrayOf(
-                        contrast, 0f, 0f, 0f, brightness,
-                        0f, contrast, 0f, 0f, brightness,
-                        0f, 0f, contrast, 0f, brightness,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                gray.postConcat(contrastMatrix)
-                gray.array
+                for (v in 0..255) {
+                    lut[v] = if (v >= 215) {
+                        255
+                    } else {
+                        val t = ((v - 50f) / 165f).coerceIn(0f, 1f)
+                        (t.pow(1.35f) * 255f).roundToInt().coerceIn(0, 255)
+                    }
+                }
             }
+            DocumentFilter.ORIGINAL -> Unit
         }
-    }
 
-    fun createColorFilter(filter: DocumentFilter): ColorMatrixColorFilter? {
-        val values = filterMatrixValues(filter) ?: return null
-        return ColorMatrixColorFilter(ColorMatrix(values))
-    }
+        // 3. Process in 128-row bands to keep peak heap memory low at 300 DPI
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bandHeight = 128
+        val srcRow = IntArray(w * min(bandHeight, h))
+        val bgRow = IntArray(w * min(bandHeight, h))
+        val isBw = filter == DocumentFilter.BLACK_AND_WHITE
 
-    private fun applyFilterToOpaqueBitmap(source: Bitmap, filter: DocumentFilter): Bitmap {
-        val colorFilter = createColorFilter(filter) ?: return source
-        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(Color.WHITE)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            this.colorFilter = colorFilter
+        var y = 0
+        while (y < h) {
+            val rows = min(bandHeight, h - y)
+            val count = w * rows
+            source.getPixels(srcRow, 0, w, 0, y, w, rows)
+            bgFull.getPixels(bgRow, 0, w, 0, y, w, rows)
+
+            for (i in 0 until count) {
+                val sc = srcRow[i]
+                val bc = bgRow[i]
+                val r = (sc shr 16) and 0xFF
+                val g = (sc shr 8) and 0xFF
+                val b = sc and 0xFF
+
+                val br = max((bc shr 16) and 0xFF, 48)
+                val bg = max((bc shr 8) and 0xFF, 48)
+                val bb = max(bc and 0xFF, 48)
+
+                val nr = (r * 255 / br).coerceAtMost(255)
+                val ng = (g * 255 / bg).coerceAtMost(255)
+                val nb = (b * 255 / bb).coerceAtMost(255)
+
+                srcRow[i] = if (isBw) {
+                    val gray = (nr * 299 + ng * 587 + nb * 114) / 1000
+                    val v = lut[gray]
+                    (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                } else {
+                    (0xFF shl 24) or (lut[nr] shl 16) or (lut[ng] shl 8) or lut[nb]
+                }
+            }
+            out.setPixels(srcRow, 0, w, 0, y, w, rows)
+            y += rows
         }
-        canvas.drawBitmap(source, 0f, 0f, paint)
-        source.recycle()
+
+        bgFull.recycle()
+        if (recycleSource) {
+            source.recycle()
+        }
         return out
     }
 
@@ -810,7 +929,7 @@ object A4PdfGenerator {
         context: Context,
         uri: Uri,
         userRotationDegrees: Int,
-        cropRect: NormalizedCropRect,
+        cropQuad: NormalizedQuad,
         maxSideLimit: Int
     ): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -853,16 +972,63 @@ object A4PdfGenerator {
             rotated
         }
 
-        if (cropRect.isFull) return oriented
+        if (cropQuad.isFull) return oriented
+        return warpQuadToRect(oriented, cropQuad, maxSideLimit)
+    }
 
-        val x = (cropRect.left.coerceIn(0f, 0.95f) * oriented.width).roundToInt()
-        val y = (cropRect.top.coerceIn(0f, 0.95f) * oriented.height).roundToInt()
-        val right = (cropRect.right.coerceIn(cropRect.left + 0.05f, 1f) * oriented.width).roundToInt()
-        val bottom = (cropRect.bottom.coerceIn(cropRect.top + 0.05f, 1f) * oriented.height).roundToInt()
-        val w = (right - x).coerceIn(1, oriented.width - x)
-        val h = (bottom - y).coerceIn(1, oriented.height - y)
+    /**
+     * Flattens an arbitrary 4-corner perspective polygon into an upright rectangular bitmap
+     * using Matrix.setPolyToPoly. Falls back safely to axis-aligned bounding box crop if degenerate.
+     */
+    private fun warpQuadToRect(
+        oriented: Bitmap,
+        quad: NormalizedQuad,
+        maxSideLimit: Int
+    ): Bitmap {
+        val w = oriented.width.toFloat()
+        val h = oriented.height.toFloat()
 
-        val cropped = Bitmap.createBitmap(oriented, x, y, w, h)
+        val tlx = quad.topLeft.x.coerceIn(0f, 1f) * w
+        val tly = quad.topLeft.y.coerceIn(0f, 1f) * h
+        val trx = quad.topRight.x.coerceIn(0f, 1f) * w
+        val try_ = quad.topRight.y.coerceIn(0f, 1f) * h
+        val brx = quad.bottomRight.x.coerceIn(0f, 1f) * w
+        val bry = quad.bottomRight.y.coerceIn(0f, 1f) * h
+        val blx = quad.bottomLeft.x.coerceIn(0f, 1f) * w
+        val bly = quad.bottomLeft.y.coerceIn(0f, 1f) * h
+
+        val topW = hypot(trx - tlx, try_ - tly)
+        val botW = hypot(brx - blx, bry - bly)
+        val leftH = hypot(blx - tlx, bly - tly)
+        val rightH = hypot(brx - trx, bry - try_)
+
+        val rawOutW = max(topW, botW).coerceAtLeast(32f)
+        val rawOutH = max(leftH, rightH).coerceAtLeast(32f)
+        val rawLongest = max(rawOutW, rawOutH)
+        val scale = if (rawLongest > maxSideLimit.toFloat()) maxSideLimit.toFloat() / rawLongest else 1f
+        val outW = (rawOutW * scale).roundToInt().coerceAtLeast(32)
+        val outH = (rawOutH * scale).roundToInt().coerceAtLeast(32)
+
+        val src = floatArrayOf(tlx, tly, trx, try_, brx, bry, blx, bly)
+        val dst = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+        val matrix = Matrix()
+
+        if (matrix.setPolyToPoly(src, 0, dst, 0, 4)) {
+            val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(oriented, matrix, paint)
+            oriented.recycle()
+            return out
+        }
+
+        // Safe fallback: bounding box of the 4 points
+        val minX = min(min(tlx, trx), min(blx, brx)).roundToInt().coerceIn(0, oriented.width - 1)
+        val minY = min(min(tly, try_), min(bly, bry)).roundToInt().coerceIn(0, oriented.height - 1)
+        val maxX = max(max(tlx, trx), max(blx, brx)).roundToInt().coerceIn(minX + 1, oriented.width)
+        val maxY = max(max(tly, try_), max(bly, bry)).roundToInt().coerceIn(minY + 1, oriented.height)
+        val cropped = Bitmap.createBitmap(oriented, minX, minY, maxX - minX, maxY - minY)
         if (cropped !== oriented) oriented.recycle()
         return cropped
     }

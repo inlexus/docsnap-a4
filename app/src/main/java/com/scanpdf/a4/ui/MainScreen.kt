@@ -103,8 +103,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -114,7 +112,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedCropRect
+import com.scanpdf.a4.model.NormalizedQuad
 import com.scanpdf.a4.model.ScannedPage
 import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
@@ -138,7 +136,7 @@ fun MainScreen(
     onRotatePage: (String) -> Unit,
     onEditPage: (String) -> Unit,
     onDismissPageEditor: () -> Unit,
-    onSavePageEdit: (String, NormalizedCropRect, DocumentFilter, Int) -> Unit,
+    onSavePageEdit: (String, NormalizedQuad, DocumentFilter, Int) -> Unit,
     onClearAll: () -> Unit,
     onOpenExportSheet: () -> Unit,
     onDismissExportSheet: () -> Unit,
@@ -501,25 +499,25 @@ private fun EmptyScannerView(
         )
 
         ActionMethodCard(
-            icon = Icons.Default.CameraAlt,
-            title = "Chụp nét cao (Khuyên dùng)",
-            subtitle = "Dùng Camera gốc độ phân giải tối đa + tự động cắt viền giấy",
+            icon = Icons.Default.AutoAwesome,
+            title = "Quét AI tự nắn thẳng (Khuyên dùng)",
+            subtitle = "Tự động căn 4 góc, khử bóng râm & làm trắng giấy (ML Kit)",
             isPrimary = true,
-            onClick = onHighResCameraClick
+            onClick = onScanDocumentClick
         )
 
         ActionMethodCard(
-            icon = Icons.Default.AutoAwesome,
-            title = "Quét AI tự nắn thẳng",
-            subtitle = "Tự động nhận diện góc nghiêng & làm phẳng tài liệu (ML Kit)",
+            icon = Icons.Default.CameraAlt,
+            title = "Chụp Camera gốc (Nắn 4 góc)",
+            subtitle = "Độ phân giải tối đa + tự động cắt 4 góc & lọc xóa bóng",
             isPrimary = false,
-            onClick = onScanDocumentClick
+            onClick = onHighResCameraClick
         )
 
         ActionMethodCard(
             icon = Icons.Default.PhotoLibrary,
             title = "Chọn ảnh từ Thư viện",
-            subtitle = "Ghép nhiều ảnh tài liệu có sẵn trong máy thành 1 file PDF A4",
+            subtitle = "Ghép nhiều ảnh có sẵn + nắn thẳng 4 góc & làm sạch nền",
             isPrimary = false,
             onClick = onPickImagesClick
         )
@@ -539,7 +537,7 @@ private fun ActionMethodCard(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isPrimary) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             }
@@ -548,7 +546,7 @@ private fun ActionMethodCard(
             width = if (isPrimary) 1.5.dp else 1.dp,
             color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isPrimary) 2.dp else 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -615,21 +613,8 @@ private fun ScannerWorkspaceView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onHighResCameraClick,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AddAPhoto,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Chụp thêm", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                FilledTonalButton(
                     onClick = onScanDocumentClick,
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
@@ -638,8 +623,21 @@ private fun ScannerWorkspaceView(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text("Quét AI", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FilledTonalButton(
+                    onClick = onHighResCameraClick,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AddAPhoto,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Camera gốc", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = onPickImagesClick,
@@ -727,15 +725,12 @@ private fun PageGridCard(
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
-    val previewColorFilter = remember(page.filter) {
-        A4PdfGenerator.filterMatrixValues(page.filter)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
-    }
-
     val processedThumb by produceState<Bitmap?>(
         initialValue = null,
         page.uri,
         page.rotationDegrees,
-        page.cropRect
+        page.cropQuad,
+        page.filter
     ) {
         value = A4PdfGenerator.loadCardThumbnailBitmap(context, page)
     }
@@ -762,7 +757,6 @@ private fun PageGridCard(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Trang ${index + 1}",
                         contentScale = ContentScale.Fit,
-                        colorFilter = previewColorFilter,
                         modifier = Modifier
                             .fillMaxSize()
                             .shadow(3.dp, RoundedCornerShape(4.dp))
@@ -794,7 +788,7 @@ private fun PageGridCard(
                     }
                 }
 
-                if (page.filter != DocumentFilter.ORIGINAL || !page.cropRect.isFull) {
+                if (page.filter != DocumentFilter.ORIGINAL || !page.cropQuad.isFull) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = Color(0xCC0F172A),
@@ -802,8 +796,8 @@ private fun PageGridCard(
                     ) {
                         Text(
                             text = buildString {
-                                if (!page.cropRect.isFull) append("Đã cắt")
-                                if (!page.cropRect.isFull && page.filter != DocumentFilter.ORIGINAL) append(" • ")
+                                if (!page.cropQuad.isFull) append("Đã nắn")
+                                if (!page.cropQuad.isFull && page.filter != DocumentFilter.ORIGINAL) append(" • ")
                                 if (page.filter != DocumentFilter.ORIGINAL) append(page.filter.label)
                             },
                             style = MaterialTheme.typography.labelSmall,

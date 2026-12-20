@@ -1,5 +1,5 @@
 /**
- * DocSnap A4 v1.1.0 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
+ * DocSnap A4 v1.2.0 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
  * Works 100% offline on iOS Safari, Android Chrome, and Desktop browsers.
  */
 (function (global) {
@@ -141,11 +141,15 @@
     if (paperIsBrighterNeutral) {
       const lumThresh = Math.round(bgLumMedian + (paperLum - bgLumMedian) * 0.42);
       const satThresh = Math.min(55, Math.max(22, Math.max(paperSat + 18, ((paperSat + bgSatMedian) >> 1) + 4)));
+      const shadowSatMax = Math.min(satThresh, paperSat + 12);
+      const shadowLumMin = Math.floor(bgLumMedian * 0.72);
+      const checkColoredDeskShadow = bgSatMedian > 22;
       for (let i = 0; i < total; i++) {
         const neutralEnough = sat[i] <= satThresh;
         const brightEnough = lum[i] >= lumThresh;
         const isDarkInk = lum[i] < lumThresh && sat[i] <= paperSat + 14 && lum[i] < bgLumMedian - 15;
-        isPaper[i] = (neutralEnough && brightEnough) || isDarkInk ? 1 : 0;
+        const isShadowedPaper = checkColoredDeskShadow && sat[i] <= shadowSatMax && lum[i] >= shadowLumMin;
+        isPaper[i] = (neutralEnough && brightEnough) || isDarkInk || isShadowedPaper ? 1 : 0;
       }
     } else {
       for (let i = 0; i < total; i++) {
@@ -226,40 +230,147 @@
   }
 
   /**
-   * Fast pixel-level LUT filter with background whitening for smaller JPEG sizes.
+   * Local Illumination Normalization / Shadow Removal filter.
+   * Downscales to ~56px max side -> 3x3 max dilation (erases dark ink) -> 3x3 box blur
+   * -> smooth bilinear upscale, then divides per channel to erase phone/hand shadows
+   * while keeping text, blue signatures, and red stamps crisp.
    */
   function applyFilterInPlace(ctx, w, h, filter) {
     if (!filter || filter === 'original') return;
 
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    const lut = new Uint8Array(256);
+    const longest = Math.max(1, w, h);
+    const bgScale = 56 / longest;
+    const bgW = Math.max(12, Math.min(w, Math.round(w * bgScale)));
+    const bgH = Math.max(12, Math.min(h, Math.round(h * bgScale)));
 
-    if (filter === 'enhanced') {
-      const contrast = 1.35;
-      const intercept = 128 * (1 - contrast) + 8;
-      for (let v = 0; v < 256; v++) {
-        let out = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
-        // Clean near-white paper grain to pure white for much better JPEG compression
-        if (out > 228) out = 255;
-        lut[v] = out;
+    // 1. Downscale source canvas to estimate local paper illumination
+    const smallCanvas = document.createElement('canvas');
+    smallCanvas.width = bgW;
+    smallCanvas.height = bgH;
+    const sCtx = smallCanvas.getContext('2d', { willReadFrequently: true });
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
+    sCtx.drawImage(ctx.canvas, 0, 0, bgW, bgH);
+
+    const smallImg = sCtx.getImageData(0, 0, bgW, bgH);
+    const sd = smallImg.data;
+    const dilated = new Uint8ClampedArray(sd.length);
+
+    // 1 pass of 3x3 per-channel maximum (morphological dilation)
+    for (let y = 0; y < bgH; y++) {
+      const y0 = Math.max(0, y - 1);
+      const y1 = Math.min(bgH - 1, y + 1);
+      for (let x = 0; x < bgW; x++) {
+        const x0 = Math.max(0, x - 1);
+        const x1 = Math.min(bgW - 1, x + 1);
+        let maxR = 0, maxG = 0, maxB = 0;
+        for (let ny = y0; ny <= y1; ny++) {
+          const rowOff = ny * bgW;
+          for (let nx = x0; nx <= x1; nx++) {
+            const off = (rowOff + nx) * 4;
+            if (sd[off] > maxR) maxR = sd[off];
+            if (sd[off + 1] > maxG) maxG = sd[off + 1];
+            if (sd[off + 2] > maxB) maxB = sd[off + 2];
+          }
+        }
+        const outOff = (y * bgW + x) * 4;
+        dilated[outOff] = maxR;
+        dilated[outOff + 1] = maxG;
+        dilated[outOff + 2] = maxB;
+        dilated[outOff + 3] = 255;
       }
-      for (let i = 0; i < d.length; i += 4) {
-        d[i] = lut[d[i]];
-        d[i + 1] = lut[d[i + 1]];
-        d[i + 2] = lut[d[i + 2]];
+    }
+
+    // 1 pass of 3x3 box blur for smooth lighting transitions
+    for (let y = 0; y < bgH; y++) {
+      const y0 = Math.max(0, y - 1);
+      const y1 = Math.min(bgH - 1, y + 1);
+      for (let x = 0; x < bgW; x++) {
+        const x0 = Math.max(0, x - 1);
+        const x1 = Math.min(bgW - 1, x + 1);
+        let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+        for (let ny = y0; ny <= y1; ny++) {
+          const rowOff = ny * bgW;
+          for (let nx = x0; nx <= x1; nx++) {
+            const off = (rowOff + nx) * 4;
+            sumR += dilated[off];
+            sumG += dilated[off + 1];
+            sumB += dilated[off + 2];
+            cnt++;
+          }
+        }
+        const outOff = (y * bgW + x) * 4;
+        sd[outOff] = (sumR / cnt) | 0;
+        sd[outOff + 1] = (sumG / cnt) | 0;
+        sd[outOff + 2] = (sumB / cnt) | 0;
+        sd[outOff + 3] = 255;
+      }
+    }
+    sCtx.putImageData(smallImg, 0, 0);
+
+    // 2. Bilinear upscale background map to full dimensions
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = w;
+    bgCanvas.height = h;
+    const bCtx = bgCanvas.getContext('2d', { willReadFrequently: true });
+    bCtx.imageSmoothingEnabled = true;
+    bCtx.imageSmoothingQuality = 'high';
+    bCtx.drawImage(smallCanvas, 0, 0, w, h);
+
+    smallCanvas.width = 1;
+    smallCanvas.height = 1;
+
+    // 3. Precompute tone-curve LUT matching Android ScanPDF A4 v1.6.0
+    const lut = new Uint8Array(256);
+    if (filter === 'enhanced') {
+      for (let v = 0; v < 256; v++) {
+        if (v >= 232) {
+          lut[v] = 255;
+        } else {
+          const t = Math.max(0, Math.min(1, (v - 18) / 214));
+          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.18) * 255)));
+        }
       }
     } else if (filter === 'bw') {
-      const contrast = 1.62;
-      const intercept = 128 * (1 - contrast) + 12;
       for (let v = 0; v < 256; v++) {
-        let out = Math.max(0, Math.min(255, Math.round(v * contrast + intercept)));
-        if (out > 208) out = 255;
-        else if (out < 38) out = 0;
-        lut[v] = out;
+        if (v >= 215) {
+          lut[v] = 255;
+        } else {
+          const t = Math.max(0, Math.min(1, (v - 50) / 165));
+          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.35) * 255)));
+        }
       }
+    }
+
+    // 4. Divide source pixels by local illumination background
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const bgData = bCtx.getImageData(0, 0, w, h).data;
+    const d = imgData.data;
+
+    bgCanvas.width = 1;
+    bgCanvas.height = 1;
+
+    if (filter === 'enhanced') {
       for (let i = 0; i < d.length; i += 4) {
-        const gray = ((d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000) | 0;
+        const br = bgData[i] < 48 ? 48 : bgData[i];
+        const bg = bgData[i + 1] < 48 ? 48 : bgData[i + 1];
+        const bb = bgData[i + 2] < 48 ? 48 : bgData[i + 2];
+        const nr = Math.min(255, ((d[i] * 255) / br) | 0);
+        const ng = Math.min(255, ((d[i + 1] * 255) / bg) | 0);
+        const nb = Math.min(255, ((d[i + 2] * 255) / bb) | 0);
+        d[i] = lut[nr];
+        d[i + 1] = lut[ng];
+        d[i + 2] = lut[nb];
+      }
+    } else if (filter === 'bw') {
+      for (let i = 0; i < d.length; i += 4) {
+        const br = bgData[i] < 48 ? 48 : bgData[i];
+        const bg = bgData[i + 1] < 48 ? 48 : bgData[i + 1];
+        const bb = bgData[i + 2] < 48 ? 48 : bgData[i + 2];
+        const nr = Math.min(255, ((d[i] * 255) / br) | 0);
+        const ng = Math.min(255, ((d[i + 1] * 255) / bg) | 0);
+        const nb = Math.min(255, ((d[i + 2] * 255) / bb) | 0);
+        const gray = ((nr * 299 + ng * 587 + nb * 114) / 1000) | 0;
         const out = lut[gray];
         d[i] = out;
         d[i + 1] = out;
