@@ -1,4 +1,4 @@
-const CACHE_NAME = 'docsnap-a4-pwa-v1.2.0';
+const CACHE_NAME = 'docsnap-a4-pwa-v1.2.1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -10,7 +10,8 @@ const CORE_ASSETS = [
 const ICON_ASSETS = [
   './icons/icon-180.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/miumiugaugau.jpg'
 ];
 
 self.addEventListener('install', (event) => {

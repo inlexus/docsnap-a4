@@ -6,11 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedQuad
+import com.scanpdf.a4.model.NormalizedCropRect
 import com.scanpdf.a4.model.ScannedPage
 import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
-import com.scanpdf.a4.pdf.DocumentAutoCropper
 import com.scanpdf.a4.pdf.GeneratedPdf
 import com.scanpdf.a4.pdf.PdfQualityPreset
 import com.scanpdf.a4.pdf.SavedPdfItem
@@ -112,25 +111,21 @@ class ScanPdfViewModel : ViewModel() {
         }
     }
 
-    fun addHighResCapturedPages(context: Context, uris: List<Uri>) {
+    fun addHighResCapturedPages(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val appContext = context.applicationContext
-        viewModelScope.launch {
-            val newPages = uris.map { uri ->
-                val autoQuad = DocumentAutoCropper.detectDocumentQuad(appContext, uri)
-                ScannedPage(
-                    uri = uri,
-                    cropQuad = autoQuad,
-                    filter = DocumentFilter.ENHANCED
-                )
-            }
-            _uiState.update { state ->
-                state.copy(
-                    currentTab = MainTab.SCANNER,
-                    pages = state.pages + newPages,
-                    errorMessage = null
-                )
-            }
+        val newPages = uris.map { uri ->
+            ScannedPage(
+                uri = uri,
+                cropRect = NormalizedCropRect(),
+                filter = DocumentFilter.ENHANCED
+            )
+        }
+        _uiState.update { state ->
+            state.copy(
+                currentTab = MainTab.SCANNER,
+                pages = state.pages + newPages,
+                errorMessage = null
+            )
         }
     }
 
@@ -167,7 +162,7 @@ class ScanPdfViewModel : ViewModel() {
                     if (page.id == id) {
                         page.copy(
                             rotationDegrees = (page.rotationDegrees + 90) % 360,
-                            cropQuad = page.cropQuad.rotated90Clockwise()
+                            cropRect = page.cropRect.rotated90Clockwise()
                         )
                     } else {
                         page
@@ -187,7 +182,7 @@ class ScanPdfViewModel : ViewModel() {
 
     fun updatePageCropAndFilter(
         id: String,
-        cropQuad: NormalizedQuad,
+        cropRect: NormalizedCropRect,
         filter: DocumentFilter,
         rotationDegrees: Int
     ) {
@@ -196,7 +191,7 @@ class ScanPdfViewModel : ViewModel() {
                 pages = state.pages.map { page ->
                     if (page.id == id) {
                         page.copy(
-                            cropQuad = cropQuad,
+                            cropRect = cropRect,
                             filter = filter,
                             rotationDegrees = rotationDegrees
                         )

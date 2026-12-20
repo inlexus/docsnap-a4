@@ -106,13 +106,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.border
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.scanpdf.a4.R
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedQuad
+import com.scanpdf.a4.model.NormalizedCropRect
 import com.scanpdf.a4.model.ScannedPage
 import com.scanpdf.a4.pdf.A4MarginMode
 import com.scanpdf.a4.pdf.A4PdfGenerator
@@ -136,7 +139,7 @@ fun MainScreen(
     onRotatePage: (String) -> Unit,
     onEditPage: (String) -> Unit,
     onDismissPageEditor: () -> Unit,
-    onSavePageEdit: (String, NormalizedQuad, DocumentFilter, Int) -> Unit,
+    onSavePageEdit: (String, NormalizedCropRect, DocumentFilter, Int) -> Unit,
     onClearAll: () -> Unit,
     onOpenExportSheet: () -> Unit,
     onDismissExportSheet: () -> Unit,
@@ -214,24 +217,15 @@ fun MainScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.author_miumiugaugau),
+                            contentDescription = "Miumiugaugau",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF1E3A8A), Color(0xFF2563EB), Color(0xFF0284C7))
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PictureAsPdf,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
+                                .clip(CircleShape)
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
@@ -242,14 +236,15 @@ fun MainScreen(
                             )
                             Text(
                                 text = if (uiState.currentTab == MainTab.SCANNER) {
-                                    if (uiState.pages.isEmpty()) "Chuẩn in ấn 210 × 297 mm"
-                                    else "Đang soạn ${uiState.pages.size} trang A4"
+                                    if (uiState.pages.isEmpty()) "by Miumiugaugau • Chuẩn A4"
+                                    else "by Miumiugaugau • ${uiState.pages.size} trang"
                                 } else {
-                                    "Documents/ScanPDF (${uiState.savedPdfs.size} file)"
+                                    "by Miumiugaugau • ${uiState.savedPdfs.size} file PDF"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -508,8 +503,8 @@ private fun EmptyScannerView(
 
         ActionMethodCard(
             icon = Icons.Default.CameraAlt,
-            title = "Chụp Camera gốc (Nắn 4 góc)",
-            subtitle = "Độ phân giải tối đa + tự động cắt 4 góc & lọc xóa bóng",
+            title = "Chụp Camera gốc (Nét cao)",
+            subtitle = "Ảnh gốc 1:1 sắc nét, tự khử bóng & kéo cắt thẳng 4 cạnh",
             isPrimary = false,
             onClick = onHighResCameraClick
         )
@@ -517,10 +512,52 @@ private fun EmptyScannerView(
         ActionMethodCard(
             icon = Icons.Default.PhotoLibrary,
             title = "Chọn ảnh từ Thư viện",
-            subtitle = "Ghép nhiều ảnh có sẵn + nắn thẳng 4 góc & làm sạch nền",
+            subtitle = "Ghép nhiều ảnh có sẵn thành PDF A4 sắc nét, sạch nền",
             isPrimary = false,
             onClick = onPickImagesClick
         )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.author_miumiugaugau),
+                    contentDescription = "Tác giả Miumiugaugau",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ScanPDF A4 by Miumiugaugau",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Sản phẩm cá nhân • Quét & đóng gói PDF chuẩn A4",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -729,7 +766,7 @@ private fun PageGridCard(
         initialValue = null,
         page.uri,
         page.rotationDegrees,
-        page.cropQuad,
+        page.cropRect,
         page.filter
     ) {
         value = A4PdfGenerator.loadCardThumbnailBitmap(context, page)
@@ -788,7 +825,7 @@ private fun PageGridCard(
                     }
                 }
 
-                if (page.filter != DocumentFilter.ORIGINAL || !page.cropQuad.isFull) {
+                if (page.filter != DocumentFilter.ORIGINAL || !page.cropRect.isFull) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = Color(0xCC0F172A),
@@ -796,8 +833,8 @@ private fun PageGridCard(
                     ) {
                         Text(
                             text = buildString {
-                                if (!page.cropQuad.isFull) append("Đã nắn")
-                                if (!page.cropQuad.isFull && page.filter != DocumentFilter.ORIGINAL) append(" • ")
+                                if (!page.cropRect.isFull) append("Đã cắt")
+                                if (!page.cropRect.isFull && page.filter != DocumentFilter.ORIGINAL) append(" • ")
                                 if (page.filter != DocumentFilter.ORIGINAL) append(page.filter.label)
                             },
                             style = MaterialTheme.typography.labelSmall,

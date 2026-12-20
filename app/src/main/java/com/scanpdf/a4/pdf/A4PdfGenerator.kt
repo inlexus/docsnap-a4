@@ -19,7 +19,7 @@ import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.exifinterface.media.ExifInterface
 import com.scanpdf.a4.model.DocumentFilter
-import com.scanpdf.a4.model.NormalizedQuad
+import com.scanpdf.a4.model.NormalizedCropRect
 import com.scanpdf.a4.model.ScannedPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +28,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.util.Locale
-import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -46,8 +46,8 @@ enum class PdfQualityPreset(
     val jpegQuality: Int
 ) {
     LIGHT("Nhẹ", "150 DPI", 1754, 68),
-    STANDARD("Tiêu chuẩn", "200 DPI", 2339, 76),
-    HIGH("Nét cao", "300 DPI", 3508, 84)
+    STANDARD("Tiêu chuẩn", "240 DPI", 2806, 82),
+    HIGH("Nét cao", "300 DPI", 3508, 86)
 }
 
 enum class PdfStorageSource {
@@ -166,7 +166,7 @@ object A4PdfGenerator {
                     context = context,
                     uri = scannedPage.uri,
                     userRotationDegrees = scannedPage.rotationDegrees,
-                    cropQuad = scannedPage.cropQuad,
+                    cropRect = scannedPage.cropRect,
                     maxSideLimit = qualityPreset.maxSidePx
                 ) ?: throw IllegalStateException("Không thể đọc ảnh trang ${index + 1}")
 
@@ -738,7 +738,7 @@ object A4PdfGenerator {
                 context = context,
                 uri = page.uri,
                 userRotationDegrees = page.rotationDegrees,
-                cropQuad = page.cropQuad,
+                cropRect = page.cropRect,
                 maxSideLimit = maxSidePx
             ) ?: return@runCatching null
             if (page.filter != DocumentFilter.ORIGINAL) {
@@ -750,10 +750,8 @@ object A4PdfGenerator {
     }
 
     /**
-     * Local Illumination Normalization / Shadow Removal filter.
-     * Estimates smooth paper background brightness via downscale -> 3x3 max dilation -> 3x3 box blur
-     * -> bilinear upscale, then divides per channel in row bands to erase phone/hand shadows
-     * while preserving black text, blue ink signatures, and red stamps.
+     * Zero-halo Local Illumination Normalization (Morphological Closing: Dilate -> Erode -> Blur)
+     * + deeper black point LUT + 3-row Unsharp Mask for razor-sharp text on pure white paper.
      */
     fun applyDocumentFilter(
         source: Bitmap,
@@ -766,10 +764,10 @@ object A4PdfGenerator {
         val h = source.height
         val longest = max(w, h).coerceAtLeast(1)
 
-        // 1. Estimate smooth local illumination background at low resolution (~56px max side)
-        val bgScale = 56f / longest.toFloat()
-        val bgW = (w * bgScale).roundToInt().coerceIn(12, w.coerceAtLeast(12))
-        val bgH = (h * bgScale).roundToInt().coerceIn(12, h.coerceAtLeast(12))
+        // 1. Estimate smooth local illumination background at 144px max side
+        val bgScale = 144f / longest.toFloat()
+        val bgW = (w * bgScale).roundToInt().coerceIn(min(16, w), w)
+        val bgH = (h * bgScale).roundToInt().coerceIn(min(16, h), h)
 
         val downscaled = Bitmap.createScaledBitmap(source, bgW, bgH, true)
         val rawSmall = IntArray(bgW * bgH)
@@ -778,7 +776,7 @@ object A4PdfGenerator {
             downscaled.recycle()
         }
 
-        // 1 pass of 3x3 per-channel maximum (morphological dilation erases dark ink/stamps)
+        // Pass 1: 3x3 per-channel maximum (dilation erases dark ink, lines, and stamps)
         val dilated = IntArray(bgW * bgH)
         for (y in 0 until bgH) {
             val y0 = (y - 1).coerceAtLeast(0)
@@ -805,7 +803,34 @@ object A4PdfGenerator {
             }
         }
 
-        // 1 pass of 3x3 box blur for smooth lighting gradient
+        // Pass 2: 3x3 per-channel minimum (erosion closes back to exact shadow boundary -> ZERO HALO!)
+        val eroded = IntArray(bgW * bgH)
+        for (y in 0 until bgH) {
+            val y0 = (y - 1).coerceAtLeast(0)
+            val y1 = (y + 1).coerceAtMost(bgH - 1)
+            for (x in 0 until bgW) {
+                val x0 = (x - 1).coerceAtLeast(0)
+                val x1 = (x + 1).coerceAtMost(bgW - 1)
+                var minR = 255
+                var minG = 255
+                var minB = 255
+                for (ny in y0..y1) {
+                    val rowOff = ny * bgW
+                    for (nx in x0..x1) {
+                        val c = dilated[rowOff + nx]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        if (r < minR) minR = r
+                        if (g < minG) minG = g
+                        if (b < minB) minB = b
+                    }
+                }
+                eroded[y * bgW + x] = Color.rgb(minR, minG, minB)
+            }
+        }
+
+        // Pass 3: 3x3 box blur for smooth lighting transitions
         val smoothed = IntArray(bgW * bgH)
         for (y in 0 until bgH) {
             val y0 = (y - 1).coerceAtLeast(0)
@@ -820,7 +845,7 @@ object A4PdfGenerator {
                 for (ny in y0..y1) {
                     val rowOff = ny * bgW
                     for (nx in x0..x1) {
-                        val c = dilated[rowOff + nx]
+                        val c = eroded[rowOff + nx]
                         sumR += (c shr 16) and 0xFF
                         sumG += (c shr 8) and 0xFF
                         sumB += c and 0xFF
@@ -838,33 +863,37 @@ object A4PdfGenerator {
             bgSmall.recycle()
         }
 
-        // 2. Precompute tone-curve LUT
+        // 2. Precompute deeper black-point tone-curve LUT
         val lut = IntArray(256)
         when (filter) {
             DocumentFilter.ENHANCED -> {
                 for (v in 0..255) {
-                    lut[v] = if (v >= 232) {
-                        255
-                    } else {
-                        val t = ((v - 18f) / 214f).coerceIn(0f, 1f)
-                        (t.pow(1.18f) * 255f).roundToInt().coerceIn(0, 255)
+                    lut[v] = when {
+                        v >= 224 -> 255
+                        v <= 52 -> 0
+                        else -> {
+                            val t = (v - 52f) / 172f
+                            (t.pow(1.22f) * 255f).roundToInt().coerceIn(0, 255)
+                        }
                     }
                 }
             }
             DocumentFilter.BLACK_AND_WHITE -> {
                 for (v in 0..255) {
-                    lut[v] = if (v >= 215) {
-                        255
-                    } else {
-                        val t = ((v - 50f) / 165f).coerceIn(0f, 1f)
-                        (t.pow(1.35f) * 255f).roundToInt().coerceIn(0, 255)
+                    lut[v] = when {
+                        v >= 210 -> 255
+                        v <= 72 -> 0
+                        else -> {
+                            val t = (v - 72f) / 138f
+                            (t.pow(1.30f) * 255f).roundToInt().coerceIn(0, 255)
+                        }
                     }
                 }
             }
             DocumentFilter.ORIGINAL -> Unit
         }
 
-        // 3. Process in 128-row bands to keep peak heap memory low at 300 DPI
+        // 3. Divide source pixels by local illumination background in 128-row bands
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val bandHeight = 128
         val srcRow = IntArray(w * min(bandHeight, h))
@@ -885,9 +914,9 @@ object A4PdfGenerator {
                 val g = (sc shr 8) and 0xFF
                 val b = sc and 0xFF
 
-                val br = max((bc shr 16) and 0xFF, 48)
-                val bg = max((bc shr 8) and 0xFF, 48)
-                val bb = max(bc and 0xFF, 48)
+                val br = max((bc shr 16) and 0xFF, 44)
+                val bg = max((bc shr 8) and 0xFF, 44)
+                val bb = max(bc and 0xFF, 44)
 
                 val nr = (r * 255 / br).coerceAtMost(255)
                 val ng = (g * 255 / bg).coerceAtMost(255)
@@ -909,7 +938,66 @@ object A4PdfGenerator {
         if (recycleSource) {
             source.recycle()
         }
+
+        // 4. Lightweight 3-row Unsharp Mask for razor-sharp Vietnamese text strokes
+        applyTextUnsharpInPlace(out)
         return out
+    }
+
+    private fun applyTextUnsharpInPlace(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return
+
+        var prevRow = IntArray(w)
+        var currRow = IntArray(w)
+        var nextRow = IntArray(w)
+        val outRow = IntArray(w)
+
+        bitmap.getPixels(prevRow, 0, w, 0, 0, w, 1)
+        bitmap.getPixels(currRow, 0, w, 0, 1, w, 1)
+
+        for (y in 1 until h - 1) {
+            bitmap.getPixels(nextRow, 0, w, 0, y + 1, w, 1)
+            outRow[0] = currRow[0]
+            outRow[w - 1] = currRow[w - 1]
+
+            for (x in 1 until w - 1) {
+                val c = currRow[x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                for (dx in -1..1) {
+                    val p0 = prevRow[x + dx]
+                    val p1 = currRow[x + dx]
+                    val p2 = nextRow[x + dx]
+                    sumR += ((p0 shr 16) and 0xFF) + ((p1 shr 16) and 0xFF) + ((p2 shr 16) and 0xFF)
+                    sumG += ((p0 shr 8) and 0xFF) + ((p1 shr 8) and 0xFF) + ((p2 shr 8) and 0xFF)
+                    sumB += (p0 and 0xFF) + (p1 and 0xFF) + (p2 and 0xFF)
+                }
+
+                val dr = r - (sumR / 9)
+                val dg = g - (sumG / 9)
+                val db = b - (sumB / 9)
+
+                val nr = if (abs(dr) >= 4) (r + (dr * 55) / 100).coerceIn(0, 255) else r
+                val ng = if (abs(dg) >= 4) (g + (dg * 55) / 100).coerceIn(0, 255) else g
+                val nb = if (abs(db) >= 4) (b + (db * 55) / 100).coerceIn(0, 255) else b
+                outRow[x] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+
+            bitmap.setPixels(outRow, 0, w, 0, y, w, 1)
+
+            // Rotate row buffers without copying
+            val recycled = prevRow
+            prevRow = currRow
+            currRow = nextRow
+            nextRow = recycled
+        }
     }
 
     private fun scaleDownIfNeeded(source: Bitmap, maxSidePx: Int): Bitmap {
@@ -929,7 +1017,7 @@ object A4PdfGenerator {
         context: Context,
         uri: Uri,
         userRotationDegrees: Int,
-        cropQuad: NormalizedQuad,
+        cropRect: NormalizedCropRect,
         maxSideLimit: Int
     ): Bitmap? {
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -972,63 +1060,17 @@ object A4PdfGenerator {
             rotated
         }
 
-        if (cropQuad.isFull) return oriented
-        return warpQuadToRect(oriented, cropQuad, maxSideLimit)
-    }
+        if (cropRect.isFull) return oriented
 
-    /**
-     * Flattens an arbitrary 4-corner perspective polygon into an upright rectangular bitmap
-     * using Matrix.setPolyToPoly. Falls back safely to axis-aligned bounding box crop if degenerate.
-     */
-    private fun warpQuadToRect(
-        oriented: Bitmap,
-        quad: NormalizedQuad,
-        maxSideLimit: Int
-    ): Bitmap {
-        val w = oriented.width.toFloat()
-        val h = oriented.height.toFloat()
+        // Lossless 1:1 pixel crop (no projective resampling blur)
+        val x = (cropRect.left.coerceIn(0f, 0.95f) * oriented.width).roundToInt()
+        val y = (cropRect.top.coerceIn(0f, 0.95f) * oriented.height).roundToInt()
+        val right = (cropRect.right.coerceIn(cropRect.left + 0.05f, 1f) * oriented.width).roundToInt()
+        val bottom = (cropRect.bottom.coerceIn(cropRect.top + 0.05f, 1f) * oriented.height).roundToInt()
+        val cw = (right - x).coerceIn(1, oriented.width - x)
+        val ch = (bottom - y).coerceIn(1, oriented.height - y)
 
-        val tlx = quad.topLeft.x.coerceIn(0f, 1f) * w
-        val tly = quad.topLeft.y.coerceIn(0f, 1f) * h
-        val trx = quad.topRight.x.coerceIn(0f, 1f) * w
-        val try_ = quad.topRight.y.coerceIn(0f, 1f) * h
-        val brx = quad.bottomRight.x.coerceIn(0f, 1f) * w
-        val bry = quad.bottomRight.y.coerceIn(0f, 1f) * h
-        val blx = quad.bottomLeft.x.coerceIn(0f, 1f) * w
-        val bly = quad.bottomLeft.y.coerceIn(0f, 1f) * h
-
-        val topW = hypot(trx - tlx, try_ - tly)
-        val botW = hypot(brx - blx, bry - bly)
-        val leftH = hypot(blx - tlx, bly - tly)
-        val rightH = hypot(brx - trx, bry - try_)
-
-        val rawOutW = max(topW, botW).coerceAtLeast(32f)
-        val rawOutH = max(leftH, rightH).coerceAtLeast(32f)
-        val rawLongest = max(rawOutW, rawOutH)
-        val scale = if (rawLongest > maxSideLimit.toFloat()) maxSideLimit.toFloat() / rawLongest else 1f
-        val outW = (rawOutW * scale).roundToInt().coerceAtLeast(32)
-        val outH = (rawOutH * scale).roundToInt().coerceAtLeast(32)
-
-        val src = floatArrayOf(tlx, tly, trx, try_, brx, bry, blx, bly)
-        val dst = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
-        val matrix = Matrix()
-
-        if (matrix.setPolyToPoly(src, 0, dst, 0, 4)) {
-            val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            canvas.drawColor(Color.WHITE)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(oriented, matrix, paint)
-            oriented.recycle()
-            return out
-        }
-
-        // Safe fallback: bounding box of the 4 points
-        val minX = min(min(tlx, trx), min(blx, brx)).roundToInt().coerceIn(0, oriented.width - 1)
-        val minY = min(min(tly, try_), min(bly, bry)).roundToInt().coerceIn(0, oriented.height - 1)
-        val maxX = max(max(tlx, trx), max(blx, brx)).roundToInt().coerceIn(minX + 1, oriented.width)
-        val maxY = max(max(tly, try_), max(bly, bry)).roundToInt().coerceIn(minY + 1, oriented.height)
-        val cropped = Bitmap.createBitmap(oriented, minX, minY, maxX - minX, maxY - minY)
+        val cropped = Bitmap.createBitmap(oriented, x, y, cw, ch)
         if (cropped !== oriented) oriented.recycle()
         return cropped
     }

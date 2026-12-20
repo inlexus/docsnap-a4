@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     val capturedUri = pendingCameraUriString?.let(Uri::parse)
                     pendingCameraUriString = null
                     if (success && capturedUri != null) {
-                        viewModel.addHighResCapturedPages(this@MainActivity, listOf(capturedUri))
+                        viewModel.addHighResCapturedPages(listOf(capturedUri))
                     }
                 }
 
@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 val galleryLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
                 ) { uris ->
-                    viewModel.addHighResCapturedPages(this@MainActivity, uris)
+                    viewModel.addHighResCapturedPages(uris)
                 }
 
                 val safFolderLauncher = rememberLauncherForActivityResult(

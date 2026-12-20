@@ -186,17 +186,15 @@
 
   async function addImageBlobs(blobs) {
     if (!blobs || !blobs.length) return;
-    showToast(`Đang nhận diện viền ${blobs.length} trang...`, 0);
+    showToast(`Đang thêm ${blobs.length} trang...`, 0);
 
     for (const blob of blobs) {
       try {
-        const img = await DocSnapEngine.loadImageFromBlobOrUrl(blob);
-        const autoCrop = DocSnapEngine.detectDocumentBounds(img);
         const page = {
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           blob,
           rotationDegrees: 0,
-          cropRect: autoCrop,
+          cropRect: { left: 0, top: 0, right: 1, bottom: 1 },
           filter: 'enhanced',
           thumbUrl: ''
         };
@@ -223,10 +221,10 @@
     // Header subtitle & reset button
     if (isScanner) {
       $('headerSubtitle').textContent = state.pages.length
-        ? `Đang soạn ${state.pages.length} trang A4`
-        : 'v1.2 • Offline 100%';
+        ? `by Miumiugaugau • Đang soạn ${state.pages.length} trang A4`
+        : 'by Miumiugaugau • v1.2.1';
     } else {
-      $('headerSubtitle').textContent = `Kho lưu trữ (${state.savedPdfs.length} tài liệu)`;
+      $('headerSubtitle').textContent = `by Miumiugaugau • ${state.savedPdfs.length} tài liệu`;
     }
     $('resetWorkspaceBtn').hidden = !(isScanner && state.pages.length > 0);
 
@@ -745,6 +743,34 @@
     ctx.lineWidth = 2.5 * dpr;
     ctx.strokeRect(l, t, cw, ch);
 
+    // Rounded edge-grip pill bars on the 4 straight sides
+    const pillLong = 30 * dpr;
+    const pillThick = 5.5 * dpr;
+    const midX = (l + r) * 0.5;
+    const midY = (t + b) * 0.5;
+    function drawEdgePill(cx, cy, horizontal) {
+      const pw = horizontal ? pillLong : pillThick;
+      const ph = horizontal ? pillThick : pillLong;
+      const px = cx - pw / 2;
+      const py = cy - ph / 2;
+      const rr = pillThick / 2;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(px, py, pw, ph, rr);
+      } else {
+        ctx.rect(px, py, pw, ph);
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#0F766E';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+    }
+    drawEdgePill(midX, t, true);
+    drawEdgePill(midX, b, true);
+    drawEdgePill(l, midY, false);
+    drawEdgePill(r, midY, false);
+
     // 4 corner handles
     const radius = 10.5 * dpr;
     const corners = [[l, t], [r, t], [l, b], [r, b]];
@@ -1128,7 +1154,7 @@
       const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (hadController) {
-          showToast('Đã cập nhật DocSnap A4 v1.2.0 (dữ liệu cũ vẫn giữ nguyên)');
+          showToast('Đã cập nhật DocSnap A4 v1.2.1 (dữ liệu cũ vẫn giữ nguyên)');
         }
       });
       window.addEventListener('load', () => {

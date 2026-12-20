@@ -1,5 +1,5 @@
 /**
- * DocSnap A4 v1.2.0 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
+ * DocSnap A4 v1.2.1 - Pure-JS Zero-Dependency Image Processor & ISO A4 PDF 1.4 Writer
  * Works 100% offline on iOS Safari, Android Chrome, and Desktop browsers.
  */
 (function (global) {
@@ -11,8 +11,8 @@
 
   const QUALITY_PRESETS = {
     light: { label: 'Nhẹ (150 DPI)', maxSide: 1754, jpegQuality: 0.68 },
-    standard: { label: 'Tiêu chuẩn (200 DPI)', maxSide: 2339, jpegQuality: 0.76 },
-    high: { label: 'Nét cao (300 DPI)', maxSide: 3508, jpegQuality: 0.84 }
+    standard: { label: 'Tiêu chuẩn (240 DPI)', maxSide: 2806, jpegQuality: 0.82 },
+    high: { label: 'Nét cao (300 DPI)', maxSide: 3508, jpegQuality: 0.86 }
   };
 
   const DEFAULT_PDF_SIDE_PX = QUALITY_PRESETS.standard.maxSide;
@@ -215,11 +215,12 @@
     }
     if (rightIdx <= leftIdx || bottomIdx <= topIdx) return full;
 
-    const pad = 0.008;
-    const normLeft = Math.max(0, Math.min(0.9, leftIdx / w - pad));
-    const normTop = Math.max(0, Math.min(0.9, topIdx / h - pad));
-    const normRight = Math.max(normLeft + 0.1, Math.min(1, (rightIdx + 1) / w + pad));
-    const normBottom = Math.max(normTop + 0.1, Math.min(1, (bottomIdx + 1) / h + pad));
+    // Slight inward trim to exclude wooden desk slivers around the sheet edge
+    const inset = 0.004;
+    const normLeft = Math.max(0, Math.min(0.9, leftIdx / w + inset));
+    const normTop = Math.max(0, Math.min(0.9, topIdx / h + inset));
+    const normRight = Math.max(normLeft + 0.1, Math.min(1, (rightIdx + 1) / w - inset));
+    const normBottom = Math.max(normTop + 0.1, Math.min(1, (bottomIdx + 1) / h - inset));
 
     const area = (normRight - normLeft) * (normBottom - normTop);
     if (area < 0.2 || area > 0.95) return full;
@@ -230,20 +231,18 @@
   }
 
   /**
-   * Local Illumination Normalization / Shadow Removal filter.
-   * Downscales to ~56px max side -> 3x3 max dilation (erases dark ink) -> 3x3 box blur
-   * -> smooth bilinear upscale, then divides per channel to erase phone/hand shadows
-   * while keeping text, blue signatures, and red stamps crisp.
+   * Zero-halo Local Illumination Normalization (Morphological Closing: Dilate -> Erode -> Blur)
+   * + deeper black-point LUT + 3-row Unsharp Mask for razor-sharp text on pure white paper.
    */
   function applyFilterInPlace(ctx, w, h, filter) {
     if (!filter || filter === 'original') return;
 
     const longest = Math.max(1, w, h);
-    const bgScale = 56 / longest;
-    const bgW = Math.max(12, Math.min(w, Math.round(w * bgScale)));
-    const bgH = Math.max(12, Math.min(h, Math.round(h * bgScale)));
+    const bgScale = 144 / longest;
+    const bgW = Math.max(Math.min(16, w), Math.min(w, Math.round(w * bgScale)));
+    const bgH = Math.max(Math.min(16, h), Math.min(h, Math.round(h * bgScale)));
 
-    // 1. Downscale source canvas to estimate local paper illumination
+    // 1. Downscale source canvas to estimate local paper illumination at 144px max side
     const smallCanvas = document.createElement('canvas');
     smallCanvas.width = bgW;
     smallCanvas.height = bgH;
@@ -255,8 +254,9 @@
     const smallImg = sCtx.getImageData(0, 0, bgW, bgH);
     const sd = smallImg.data;
     const dilated = new Uint8ClampedArray(sd.length);
+    const eroded = new Uint8ClampedArray(sd.length);
 
-    // 1 pass of 3x3 per-channel maximum (morphological dilation)
+    // Pass 1: 3x3 per-channel maximum (dilation erases dark ink, lines, and stamps)
     for (let y = 0; y < bgH; y++) {
       const y0 = Math.max(0, y - 1);
       const y1 = Math.min(bgH - 1, y + 1);
@@ -281,7 +281,32 @@
       }
     }
 
-    // 1 pass of 3x3 box blur for smooth lighting transitions
+    // Pass 2: 3x3 per-channel minimum (erosion closes back to exact shadow boundary -> ZERO HALO!)
+    for (let y = 0; y < bgH; y++) {
+      const y0 = Math.max(0, y - 1);
+      const y1 = Math.min(bgH - 1, y + 1);
+      for (let x = 0; x < bgW; x++) {
+        const x0 = Math.max(0, x - 1);
+        const x1 = Math.min(bgW - 1, x + 1);
+        let minR = 255, minG = 255, minB = 255;
+        for (let ny = y0; ny <= y1; ny++) {
+          const rowOff = ny * bgW;
+          for (let nx = x0; nx <= x1; nx++) {
+            const off = (rowOff + nx) * 4;
+            if (dilated[off] < minR) minR = dilated[off];
+            if (dilated[off + 1] < minG) minG = dilated[off + 1];
+            if (dilated[off + 2] < minB) minB = dilated[off + 2];
+          }
+        }
+        const outOff = (y * bgW + x) * 4;
+        eroded[outOff] = minR;
+        eroded[outOff + 1] = minG;
+        eroded[outOff + 2] = minB;
+        eroded[outOff + 3] = 255;
+      }
+    }
+
+    // Pass 3: 3x3 box blur for smooth lighting transitions
     for (let y = 0; y < bgH; y++) {
       const y0 = Math.max(0, y - 1);
       const y1 = Math.min(bgH - 1, y + 1);
@@ -293,9 +318,9 @@
           const rowOff = ny * bgW;
           for (let nx = x0; nx <= x1; nx++) {
             const off = (rowOff + nx) * 4;
-            sumR += dilated[off];
-            sumG += dilated[off + 1];
-            sumB += dilated[off + 2];
+            sumR += eroded[off];
+            sumG += eroded[off + 1];
+            sumB += eroded[off + 2];
             cnt++;
           }
         }
@@ -320,24 +345,24 @@
     smallCanvas.width = 1;
     smallCanvas.height = 1;
 
-    // 3. Precompute tone-curve LUT matching Android ScanPDF A4 v1.6.0
+    // 3. Precompute deeper black-point tone-curve LUT matching Android ScanPDF A4 v1.6.1
     const lut = new Uint8Array(256);
     if (filter === 'enhanced') {
       for (let v = 0; v < 256; v++) {
-        if (v >= 232) {
-          lut[v] = 255;
-        } else {
-          const t = Math.max(0, Math.min(1, (v - 18) / 214));
-          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.18) * 255)));
+        if (v >= 224) lut[v] = 255;
+        else if (v <= 52) lut[v] = 0;
+        else {
+          const t = (v - 52) / 172;
+          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.22) * 255)));
         }
       }
     } else if (filter === 'bw') {
       for (let v = 0; v < 256; v++) {
-        if (v >= 215) {
-          lut[v] = 255;
-        } else {
-          const t = Math.max(0, Math.min(1, (v - 50) / 165));
-          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.35) * 255)));
+        if (v >= 210) lut[v] = 255;
+        else if (v <= 72) lut[v] = 0;
+        else {
+          const t = (v - 72) / 138;
+          lut[v] = Math.max(0, Math.min(255, Math.round(Math.pow(t, 1.30) * 255)));
         }
       }
     }
@@ -352,9 +377,9 @@
 
     if (filter === 'enhanced') {
       for (let i = 0; i < d.length; i += 4) {
-        const br = bgData[i] < 48 ? 48 : bgData[i];
-        const bg = bgData[i + 1] < 48 ? 48 : bgData[i + 1];
-        const bb = bgData[i + 2] < 48 ? 48 : bgData[i + 2];
+        const br = bgData[i] < 44 ? 44 : bgData[i];
+        const bg = bgData[i + 1] < 44 ? 44 : bgData[i + 1];
+        const bb = bgData[i + 2] < 44 ? 44 : bgData[i + 2];
         const nr = Math.min(255, ((d[i] * 255) / br) | 0);
         const ng = Math.min(255, ((d[i + 1] * 255) / bg) | 0);
         const nb = Math.min(255, ((d[i + 2] * 255) / bb) | 0);
@@ -364,9 +389,9 @@
       }
     } else if (filter === 'bw') {
       for (let i = 0; i < d.length; i += 4) {
-        const br = bgData[i] < 48 ? 48 : bgData[i];
-        const bg = bgData[i + 1] < 48 ? 48 : bgData[i + 1];
-        const bb = bgData[i + 2] < 48 ? 48 : bgData[i + 2];
+        const br = bgData[i] < 44 ? 44 : bgData[i];
+        const bg = bgData[i + 1] < 44 ? 44 : bgData[i + 1];
+        const bb = bgData[i + 2] < 44 ? 44 : bgData[i + 2];
         const nr = Math.min(255, ((d[i] * 255) / br) | 0);
         const ng = Math.min(255, ((d[i + 1] * 255) / bg) | 0);
         const nb = Math.min(255, ((d[i + 2] * 255) / bb) | 0);
@@ -375,6 +400,39 @@
         d[i] = out;
         d[i + 1] = out;
         d[i + 2] = out;
+      }
+    }
+
+    // 5. Fast 3-row sliding Unsharp Mask (no extra full-image allocation!)
+    if (w >= 3 && h >= 3) {
+      const rowStride = w * 4;
+      let prevRow = new Uint8ClampedArray(d.subarray(0, rowStride));
+      let currRow = new Uint8ClampedArray(d.subarray(rowStride, rowStride * 2));
+      for (let y = 1; y < h - 1; y++) {
+        const nextStart = (y + 1) * rowStride;
+        const nextRow = d.subarray(nextStart, nextStart + rowStride);
+        const dstStart = y * rowStride;
+        for (let x = 1; x < w - 1; x++) {
+          const i = x * 4;
+          let sumR = 0, sumG = 0, sumB = 0;
+          for (let dx = -4; dx <= 4; dx += 4) {
+            sumR += prevRow[i + dx] + currRow[i + dx] + nextRow[i + dx];
+            sumG += prevRow[i + dx + 1] + currRow[i + dx + 1] + nextRow[i + dx + 1];
+            sumB += prevRow[i + dx + 2] + currRow[i + dx + 2] + nextRow[i + dx + 2];
+          }
+          const r = currRow[i];
+          const g = currRow[i + 1];
+          const b = currRow[i + 2];
+          const dr = r - ((sumR / 9) | 0);
+          const dg = g - ((sumG / 9) | 0);
+          const db = b - ((sumB / 9) | 0);
+          if (Math.abs(dr) >= 4) d[dstStart + i] = Math.max(0, Math.min(255, r + ((dr * 55) / 100 | 0)));
+          if (Math.abs(dg) >= 4) d[dstStart + i + 1] = Math.max(0, Math.min(255, g + ((dg * 55) / 100 | 0)));
+          if (Math.abs(db) >= 4) d[dstStart + i + 2] = Math.max(0, Math.min(255, b + ((db * 55) / 100 | 0)));
+        }
+        const savedNext = new Uint8ClampedArray(nextRow);
+        prevRow = currRow;
+        currRow = savedNext;
       }
     }
 

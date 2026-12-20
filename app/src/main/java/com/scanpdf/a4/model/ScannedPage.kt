@@ -9,50 +9,21 @@ enum class DocumentFilter(val label: String) {
     BLACK_AND_WHITE("Đen trắng")
 }
 
-data class NormalizedPoint(
-    val x: Float,
-    val y: Float
-) {
-    fun rotated90Clockwise(): NormalizedPoint = NormalizedPoint(
-        x = 1f - y,
-        y = x
-    )
-}
-
-data class NormalizedQuad(
-    val topLeft: NormalizedPoint = NormalizedPoint(0f, 0f),
-    val topRight: NormalizedPoint = NormalizedPoint(1f, 0f),
-    val bottomRight: NormalizedPoint = NormalizedPoint(1f, 1f),
-    val bottomLeft: NormalizedPoint = NormalizedPoint(0f, 1f)
+data class NormalizedCropRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
 ) {
     val isFull: Boolean
-        get() = kotlin.math.abs(topLeft.x) <= 0.002f &&
-            kotlin.math.abs(topLeft.y) <= 0.002f &&
-            kotlin.math.abs(topRight.x - 1f) <= 0.002f &&
-            kotlin.math.abs(topRight.y) <= 0.002f &&
-            kotlin.math.abs(bottomRight.x - 1f) <= 0.002f &&
-            kotlin.math.abs(bottomRight.y - 1f) <= 0.002f &&
-            kotlin.math.abs(bottomLeft.x) <= 0.002f &&
-            kotlin.math.abs(bottomLeft.y - 1f) <= 0.002f
+        get() = left <= 0.001f && top <= 0.001f && right >= 0.999f && bottom >= 0.999f
 
-    fun rotated90Clockwise(): NormalizedQuad = NormalizedQuad(
-        topLeft = bottomLeft.rotated90Clockwise(),
-        topRight = topLeft.rotated90Clockwise(),
-        bottomRight = topRight.rotated90Clockwise(),
-        bottomLeft = bottomRight.rotated90Clockwise()
+    fun rotated90Clockwise(): NormalizedCropRect = NormalizedCropRect(
+        left = 1f - bottom,
+        top = left,
+        right = 1f - top,
+        bottom = right
     )
-
-    companion object {
-        val FULL = NormalizedQuad()
-
-        fun fromRect(left: Float, top: Float, right: Float, bottom: Float): NormalizedQuad =
-            NormalizedQuad(
-                topLeft = NormalizedPoint(left, top),
-                topRight = NormalizedPoint(right, top),
-                bottomRight = NormalizedPoint(right, bottom),
-                bottomLeft = NormalizedPoint(left, bottom)
-            )
-    }
 }
 
 data class ScannedPage(
@@ -60,5 +31,5 @@ data class ScannedPage(
     val uri: Uri,
     val rotationDegrees: Int = 0,
     val filter: DocumentFilter = DocumentFilter.ORIGINAL,
-    val cropQuad: NormalizedQuad = NormalizedQuad.FULL
+    val cropRect: NormalizedCropRect = NormalizedCropRect()
 )
